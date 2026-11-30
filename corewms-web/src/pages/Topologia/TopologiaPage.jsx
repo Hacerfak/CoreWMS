@@ -1,8 +1,9 @@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Layers } from 'lucide-react';
+import { Layers, BarChart3 } from 'lucide-react';
 import { useHasPermission } from '@/hooks/useHasPermission';
 import StorageTypesTab from './StorageTypesTab';
 import LayoutFisicoTab from './LayoutFisicoTab';
+import OcupacaoEstimativaTab from './OcupacaoEstimativaTab';
 
 export default function TopologiaPage() {
     const canViewTopology = useHasPermission(['topology:view', 'topology:manage']);
@@ -27,6 +28,9 @@ export default function TopologiaPage() {
                         <TabsTrigger value="tipos" className="data-[state=active]:bg-slate-100 data-[state=active]:text-slate-900 data-[state=active]:shadow-none px-4">
                             <Layers className="w-4 h-4 mr-2" /> Regras de Armazenamento
                         </TabsTrigger>
+                        <TabsTrigger value="ocupacao" className="data-[state=active]:bg-slate-100 data-[state=active]:text-slate-900 data-[state=active]:shadow-none px-4">
+                            <BarChart3 className="w-4 h-4 mr-2" /> Ocupação e Estimativa
+                        </TabsTrigger>
                     </TabsList>
                 </div>
 
@@ -36,6 +40,10 @@ export default function TopologiaPage() {
 
                 <TabsContent value="tipos" className="flex-1 mt-4 overflow-hidden animate-in fade-in slide-in-from-bottom-2 duration-300">
                     <StorageTypesTab />
+                </TabsContent>
+
+                <TabsContent value="ocupacao" className="flex-1 mt-4 overflow-hidden animate-in fade-in slide-in-from-bottom-2 duration-300">
+                    <OcupacaoEstimativaTab />
                 </TabsContent>
             </Tabs>
         </div>

@@ -29,6 +29,7 @@ import type {
   CreateWarehouseCommand,
   CreateZoneCommand,
   GetApiTopologyLocationsZoneIdParams,
+  GetApiTopologyOccupancyParams,
   GetApiTopologyWarehousesParams,
   GetApiTopologyZonesWarehouseIdParams,
   PostApiTopologyLocationsImportBody,
@@ -874,7 +875,93 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
       > => {
       return useMutation(getPutApiTopologyStorageTypesIdMutationOptions(options), queryClient);
     }
-    export const postApiTopologyLocations = (
+    export const getApiTopologyOccupancy = (
+    params?: GetApiTopologyOccupancyParams,
+ options?: SecondParameter<typeof customInstance>,signal?: AbortSignal
+) => {
+
+
+      return customInstance<void>(
+      {url: `/api/topology/occupancy`, method: 'GET',
+        params, signal
+    },
+      options);
+    }
+
+
+
+
+export const getGetApiTopologyOccupancyQueryKey = (params?: GetApiTopologyOccupancyParams,) => {
+    return [
+    `/api/topology/occupancy`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetApiTopologyOccupancyQueryOptions = <TData = Awaited<ReturnType<typeof getApiTopologyOccupancy>>, TError = unknown>(params?: GetApiTopologyOccupancyParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiTopologyOccupancy>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiTopologyOccupancyQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiTopologyOccupancy>>> = ({ signal }) => getApiTopologyOccupancy(params, requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiTopologyOccupancy>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiTopologyOccupancyQueryResult = NonNullable<Awaited<ReturnType<typeof getApiTopologyOccupancy>>>
+export type GetApiTopologyOccupancyQueryError = unknown
+
+
+export function useGetApiTopologyOccupancy<TData = Awaited<ReturnType<typeof getApiTopologyOccupancy>>, TError = unknown>(
+ params: undefined |  GetApiTopologyOccupancyParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiTopologyOccupancy>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiTopologyOccupancy>>,
+          TError,
+          Awaited<ReturnType<typeof getApiTopologyOccupancy>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiTopologyOccupancy<TData = Awaited<ReturnType<typeof getApiTopologyOccupancy>>, TError = unknown>(
+ params?: GetApiTopologyOccupancyParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiTopologyOccupancy>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiTopologyOccupancy>>,
+          TError,
+          Awaited<ReturnType<typeof getApiTopologyOccupancy>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiTopologyOccupancy<TData = Awaited<ReturnType<typeof getApiTopologyOccupancy>>, TError = unknown>(
+ params?: GetApiTopologyOccupancyParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiTopologyOccupancy>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiTopologyOccupancy<TData = Awaited<ReturnType<typeof getApiTopologyOccupancy>>, TError = unknown>(
+ params?: GetApiTopologyOccupancyParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiTopologyOccupancy>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiTopologyOccupancyQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const postApiTopologyLocations = (
     createLocationCommand: CreateLocationCommand,
  options?: SecondParameter<typeof customInstance>,signal?: AbortSignal
 ) => {
