@@ -288,8 +288,8 @@ export default function KardexTab({ appliedFilters = {}, filterVersion = 0 }) {
 
                                         {visibleColumns.lpn && (
                                             <TableCell>
-                                                {t.handlingUnitLpn ? (
-                                                    <span className="font-mono font-bold text-purple-700 text-xs">{t.handlingUnitLpn}</span>
+                                                {t.lpn ? (
+                                                    <span className="font-mono font-bold text-purple-700 text-xs">{t.lpn}</span>
                                                 ) : (
                                                     <span className="text-xs text-slate-400 italic">-</span>
                                                 )}

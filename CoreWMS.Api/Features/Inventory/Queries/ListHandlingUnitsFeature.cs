@@ -1,4 +1,3 @@
-// CoreWMS.Api/Features/Inventory/Queries/ListHandlingUnitsFeature.cs
 using CoreWMS.Api.Core.Models;
 using CoreWMS.Api.Features.Identity.Constants;
 using CoreWMS.Api.Features.Inventory.Enums;
@@ -26,6 +25,17 @@ public record ListHandlingUnitsQuery(
     int Page = 1,
     int PageSize = 20
 ) : IRequest<IResult>;
+
+public record HandlingUnitsListResponse(
+    IReadOnlyList<HandlingUnitDto> Items,
+    int TotalCount,
+    int Page,
+    int PageSize,
+    decimal TotalQuantity,
+    decimal AvailableQuantity,
+    decimal RestrictedQuantity,
+    decimal TotalValue
+);
 
 public class ListHandlingUnitsQueryValidator : AbstractValidator<ListHandlingUnitsQuery>
 {
@@ -58,14 +68,12 @@ public class ListHandlingUnitsHandler : IRequestHandler<ListHandlingUnitsQuery, 
             .Include(h => h.CurrentLocation)
             .Where(h => h.CompanyId == companyId);
 
-        // Viseira B2B
         if (_tenant.IsPartnerUser())
         {
             var allowedCustomerIds = _tenant.GetAllowedCustomerIds();
             q = q.Where(h => allowedCustomerIds.Contains(h.CustomerId));
         }
 
-        // 1. Filtros Mestre
         if (request.CustomerId.HasValue) q = q.Where(h => h.CustomerId == request.CustomerId);
         if (request.ProductId.HasValue) q = q.Where(h => h.ProductId == request.ProductId);
         if (request.ReceiptDocumentId.HasValue) q = q.Where(h => h.ReceiptDocumentId == request.ReceiptDocumentId);
@@ -73,7 +81,6 @@ public class ListHandlingUnitsHandler : IRequestHandler<ListHandlingUnitsQuery, 
         if (request.Status.HasValue) q = q.Where(h => h.Status == (HuStatus)request.Status.Value);
         if (request.QualityStatus.HasValue) q = q.Where(h => h.QualityStatus == (QualityStatus)request.QualityStatus.Value);
 
-        // 2. Filtros de Texto na API
         if (!string.IsNullOrWhiteSpace(request.Lpn))
             q = q.Where(h => EF.Functions.ILike(h.Lpn, $"%{request.Lpn.Trim()}%"));
 
@@ -95,7 +102,6 @@ public class ListHandlingUnitsHandler : IRequestHandler<ListHandlingUnitsQuery, 
             q = q.Where(h => h.ReceiptDocumentId.HasValue && inboundOrderIds.Contains(h.ReceiptDocumentId.Value));
         }
 
-        // 3. Filtro por Período (00:00:00 às 23:59:59)
         if (request.StartDate.HasValue)
         {
             var startUtc = DateTime.SpecifyKind(request.StartDate.Value.Date, DateTimeKind.Utc);
@@ -112,7 +118,19 @@ public class ListHandlingUnitsHandler : IRequestHandler<ListHandlingUnitsQuery, 
             q = q.Where(h => h.CreatedAt <= endUtc);
         }
 
-        var totalCount = await q.CountAsync(ct);
+        var summary = await q
+            .GroupBy(_ => 1)
+            .Select(g => new
+            {
+                TotalCount = g.Count(),
+                TotalQuantity = g.Sum(h => (decimal?)h.CurrentQuantity) ?? 0m,
+                AvailableQuantity = g.Where(h => h.QualityStatus == QualityStatus.Available).Sum(h => (decimal?)h.CurrentQuantity) ?? 0m,
+                RestrictedQuantity = g.Where(h => h.QualityStatus != QualityStatus.Available).Sum(h => (decimal?)h.CurrentQuantity) ?? 0m,
+                TotalValue = g.Sum(h => (decimal?)(h.CurrentQuantity * h.UnitValue)) ?? 0m
+            })
+            .FirstOrDefaultAsync(ct);
+
+        var totalCount = summary?.TotalCount ?? 0;
         var skip = (request.Page - 1) * request.PageSize;
 
         var items = await q
@@ -145,11 +163,11 @@ public class ListHandlingUnitsHandler : IRequestHandler<ListHandlingUnitsQuery, 
                 h.Id,
                 h.Lpn,
                 h.Customer.CorporateName,
-                h.ProductId,                // <-- h.ProductId
+                h.ProductId,
                 h.Product.Sku,
                 h.Product.Description,
                 h.Product.BaseUnit,
-                h.PackagingTypeId,          // <-- h.PackagingTypeId
+                h.PackagingTypeId,
                 h.PackagingType.Code,
                 h.CurrentLocationId,
                 h.CurrentLocation?.FullPath,
@@ -161,8 +179,8 @@ public class ListHandlingUnitsHandler : IRequestHandler<ListHandlingUnitsQuery, 
                 h.CurrentQuantity,
                 h.UnitValue,
                 totalValue,
-                h.UnitNetWeight,           // <-- h.UnitNetWeight
-                h.UnitGrossWeight,         // <-- h.UnitGrossWeight
+                h.UnitNetWeight,
+                h.UnitGrossWeight,
                 h.Status.ToString(),
                 h.QualityStatus.ToString(),
                 h.ReceiptDocumentId,
@@ -174,7 +192,17 @@ public class ListHandlingUnitsHandler : IRequestHandler<ListHandlingUnitsQuery, 
             );
         }).ToList();
 
-        var response = new PaginatedResult<HandlingUnitDto>(dtos, totalCount, request.Page, request.PageSize);
+        var response = new HandlingUnitsListResponse(
+            dtos,
+            totalCount,
+            request.Page,
+            request.PageSize,
+            summary?.TotalQuantity ?? 0m,
+            summary?.AvailableQuantity ?? 0m,
+            summary?.RestrictedQuantity ?? 0m,
+            summary?.TotalValue ?? 0m
+        );
+
         return Results.Ok(response);
     }
 }
