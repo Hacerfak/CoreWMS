@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo } from 'react';
 import { useGetApiInventoryBalances } from '@/api/generated/inventory/inventory';
 import { useHasPermission } from '@/hooks/useHasPermission';
 
@@ -13,12 +13,17 @@ import { downloadBackendCsv } from '@/lib/exportCsv';
 export default function BalancoTab({ appliedFilters = {}, filterVersion = 0 }) {
     const canViewInventory = useHasPermission(['inventory:view', 'inventory:manage']);
 
-    const [page, setPage] = useState(1);
+    const [pagination, setPagination] = useState({ filterVersion, page: 1 });
     const PAGE_SIZE = 20;
 
-    useEffect(() => {
-        setPage(1);
-    }, [filterVersion]);
+    const page = pagination.filterVersion === filterVersion ? pagination.page : 1;
+    const setPage = (updater) => {
+        setPagination((prev) => {
+            const currentPage = prev.filterVersion === filterVersion ? prev.page : 1;
+            const nextPage = typeof updater === 'function' ? updater(currentPage) : updater;
+            return { filterVersion, page: nextPage };
+        });
+    };
 
     const queryParams = {
         Page: page,

@@ -27,6 +27,11 @@ const EMPTY_TARIFF_VALUES = {
     validFrom: undefined
 };
 
+const createInitialTariffValues = () => ({
+    ...EMPTY_TARIFF_VALUES,
+    validFrom: new Date()
+});
+
 export default function ModalTarifa({ isOpen, onOpenChange, customers, services, reload }) {
     const canManageBilling = useHasPermission('billing:manage');
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -43,12 +48,7 @@ export default function ModalTarifa({ isOpen, onOpenChange, customers, services,
     const handleOpenChange = (nextOpen) => {
         if (isSubmitting) return;
         if (nextOpen) {
-            reset({
-                customerId: '',
-                billingServiceId: '',
-                unitValue: 0,
-                validFrom: new Date()
-            });
+            reset(createInitialTariffValues());
         }
         onOpenChange(nextOpen);
     };
@@ -77,7 +77,7 @@ export default function ModalTarifa({ isOpen, onOpenChange, customers, services,
             });
 
             toast.success('Tarifa cadastrada com sucesso!');
-            reset({ customerId: '', billingServiceId: '', unitValue: 0, validFrom: new Date() });
+            reset(EMPTY_TARIFF_VALUES);
             onOpenChange(false);
             reload();
         } catch (error) {

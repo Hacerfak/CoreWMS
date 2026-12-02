@@ -27,6 +27,8 @@ import AgruparHuModal from '../Modals/AgruparHuModal';
 import TransbordoHuModal from '../Modals/TransbordoHuModal';
 import EditarHuModal from '../Modals/EditarHuModal';
 
+const EMPTY_SELECTED_HUS = [];
+
 const getErrorMessage = (err, fallback) => {
     const data = err.response?.data;
     if (typeof data === 'string') return data;
@@ -164,14 +166,29 @@ export default function HandlingUnitsTab({ appliedFilters = {}, filterVersion = 
         location: true, batch: true, quantity: true, unitValue: true, totalValue: true, quality: true, status: true
     });
 
-    const [selectedHus, setSelectedHus] = useState([]);
-    const [page, setPage] = useState(1);
+    const [tabState, setTabState] = useState({ filterVersion, page: 1, selectedHus: EMPTY_SELECTED_HUS });
     const PAGE_SIZE = 20;
 
-    useEffect(() => {
-        setPage(1);
-        setSelectedHus([]);
-    }, [filterVersion]);
+    const page = tabState.filterVersion === filterVersion ? tabState.page : 1;
+    const selectedHus = tabState.filterVersion === filterVersion ? tabState.selectedHus : EMPTY_SELECTED_HUS;
+
+    const setPage = (updater) => {
+        setTabState((prev) => {
+            const currentPage = prev.filterVersion === filterVersion ? prev.page : 1;
+            const currentSelected = prev.filterVersion === filterVersion ? prev.selectedHus : EMPTY_SELECTED_HUS;
+            const nextPage = typeof updater === 'function' ? updater(currentPage) : updater;
+            return { filterVersion, page: nextPage, selectedHus: currentSelected };
+        });
+    };
+
+    const setSelectedHus = (updater) => {
+        setTabState((prev) => {
+            const currentPage = prev.filterVersion === filterVersion ? prev.page : 1;
+            const currentSelected = prev.filterVersion === filterVersion ? prev.selectedHus : EMPTY_SELECTED_HUS;
+            const nextSelected = typeof updater === 'function' ? updater(currentSelected) : updater;
+            return { filterVersion, page: currentPage, selectedHus: nextSelected };
+        });
+    };
 
     const [husToHold, setHusToHold] = useState(null);
     const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);

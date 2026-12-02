@@ -1,4 +1,5 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import {
     useGetApiTopologyWarehouses,
     useGetApiTopologyZonesWarehouseId,
@@ -37,6 +38,15 @@ const STRATEGY_LABELS = {
     DynamicStacking: 'Empilhamento Dinâmico',
 };
 
+const DEFAULT_APPLIED_PARAMS = {
+    warehouseId: null,
+    zoneId: null,
+    role: null,
+    clearanceHeightMeters: null,
+    palletHeightMeters: 1.5,
+    includeEstimation: false,
+};
+
 export default function OcupacaoEstimativaTab() {
     const canViewTopology = useHasPermission(['topology:view', 'topology:manage']);
     const canManageTopology = useHasPermission('topology:manage');
@@ -48,26 +58,11 @@ export default function OcupacaoEstimativaTab() {
     const [clearanceInput, setClearanceInput] = useState('');
     const [palletHeightInput, setPalletHeightInput] = useState('1.5');
 
-    const [appliedParams, setAppliedParams] = useState({
-        warehouseId: null,
-        zoneId: null,
-        role: null,
-        clearanceHeightMeters: null,
-        palletHeightMeters: 1.5,
-        includeEstimation: false,
-    });
-
-    const [data, setData] = useState(null);
-    const [isLoading, setIsLoading] = useState(false);
+    const [appliedParams, setAppliedParams] = useState(DEFAULT_APPLIED_PARAMS);
 
     const { data: warehouses = [] } = useGetApiTopologyWarehouses(
         undefined,
         { query: { enabled: Boolean(canViewTopology) } }
-    );
-
-    const selectedWarehouseObj = useMemo(
-        () => warehouses.find((w) => w.id === warehouseId) || null,
-        [warehouses, warehouseId]
     );
 
     const { data: zones = [] } = useGetApiTopologyZonesWarehouseId(
@@ -76,54 +71,41 @@ export default function OcupacaoEstimativaTab() {
         { query: { enabled: Boolean(canViewTopology && warehouseId !== 'ALL') } }
     );
 
-    useEffect(() => {
-        if (selectedWarehouseObj?.clearanceHeight && !clearanceInput) {
-            setClearanceInput(String(selectedWarehouseObj.clearanceHeight));
-        }
-    }, [selectedWarehouseObj, clearanceInput]);
+    const { data = null, isLoading: isQueryLoading, isFetching, refetch } = useQuery({
+        queryKey: ['topology-occupancy', appliedParams],
+        queryFn: async () => {
+            try {
+                const params = {};
+                if (appliedParams.warehouseId) params.WarehouseId = appliedParams.warehouseId;
+                if (appliedParams.zoneId) params.ZoneId = appliedParams.zoneId;
+                if (appliedParams.role) params.Role = appliedParams.role;
+                params.IncludeEstimation = Boolean(appliedParams.includeEstimation);
 
-    const fetchOccupancy = async (paramsToUse) => {
-        setIsLoading(true);
-        try {
-            const params = {};
-            if (paramsToUse.warehouseId) params.WarehouseId = paramsToUse.warehouseId;
-            if (paramsToUse.zoneId) params.ZoneId = paramsToUse.zoneId;
-            if (paramsToUse.role) params.Role = paramsToUse.role;
-            params.IncludeEstimation = Boolean(paramsToUse.includeEstimation);
+                if (appliedParams.includeEstimation) {
+                    if (appliedParams.clearanceHeightMeters) {
+                        params.ClearanceHeightMeters = appliedParams.clearanceHeightMeters;
+                    }
+                    if (appliedParams.palletHeightMeters) {
+                        params.PalletHeightMeters = appliedParams.palletHeightMeters;
+                    }
+                }
 
-            if (paramsToUse.includeEstimation) {
-                if (paramsToUse.clearanceHeightMeters) {
-                    params.ClearanceHeightMeters = paramsToUse.clearanceHeightMeters;
-                }
-                if (paramsToUse.palletHeightMeters) {
-                    params.PalletHeightMeters = paramsToUse.palletHeightMeters;
-                }
+                const res = await customInstance({
+                    url: '/api/topology/occupancy',
+                    method: 'GET',
+                    params,
+                });
+                return res || null;
+            } catch (err) {
+                const msg = err?.response?.data?.message || err?.message || 'Erro ao consultar ocupação da topologia.';
+                toast.error(msg);
+                return null;
             }
+        },
+        enabled: Boolean(canViewTopology),
+    });
 
-            const res = await customInstance({
-                url: '/api/topology/occupancy',
-                method: 'GET',
-                params,
-            });
-            setData(res || null);
-        } catch (err) {
-            const msg = err?.response?.data?.message || err?.message || 'Erro ao consultar ocupação da topologia.';
-            toast.error(msg);
-        } finally {
-            setIsLoading(false);
-        }
-    };
-
-    useEffect(() => {
-        fetchOccupancy({
-            warehouseId: null,
-            zoneId: null,
-            role: null,
-            clearanceHeightMeters: null,
-            palletHeightMeters: 1.5,
-            includeEstimation: false,
-        });
-    }, []);
+    const isLoading = isQueryLoading || isFetching;
 
     const handleApplyFiltersAndSimulation = (e) => {
         e?.preventDefault();
@@ -165,8 +147,12 @@ export default function OcupacaoEstimativaTab() {
             includeEstimation: shouldEstimate,
         };
 
-        setAppliedParams(nextParams);
-        fetchOccupancy(nextParams);
+        const isSameParams = JSON.stringify(appliedParams) === JSON.stringify(nextParams);
+        if (isSameParams) {
+            refetch();
+        } else {
+            setAppliedParams(nextParams);
+        }
     };
 
     const currentSummary = data?.current || {};
@@ -186,6 +172,10 @@ export default function OcupacaoEstimativaTab() {
                                 onValueChange={(v) => {
                                     setWarehouseId(v);
                                     setZoneId('ALL');
+                                    const selected = warehouses.find((w) => w.id === v);
+                                    if (selected?.clearanceHeight && !clearanceInput) {
+                                        setClearanceInput(String(selected.clearanceHeight));
+                                    }
                                 }}
                             >
                                 <SelectTrigger className="h-9 text-xs bg-white">
@@ -290,16 +280,12 @@ export default function OcupacaoEstimativaTab() {
                                     setRoleFilter('ALL');
                                     setClearanceInput('');
                                     setPalletHeightInput('1.5');
-                                    const resetParams = {
-                                        warehouseId: null,
-                                        zoneId: null,
-                                        role: null,
-                                        clearanceHeightMeters: null,
-                                        palletHeightMeters: 1.5,
-                                        includeEstimation: false,
-                                    };
-                                    setAppliedParams(resetParams);
-                                    fetchOccupancy(resetParams);
+                                    const isAlreadyDefault = JSON.stringify(appliedParams) === JSON.stringify(DEFAULT_APPLIED_PARAMS);
+                                    if (isAlreadyDefault) {
+                                        refetch();
+                                    } else {
+                                        setAppliedParams(DEFAULT_APPLIED_PARAMS);
+                                    }
                                 }}
                             >
                                 <RefreshCw className="w-3.5 h-3.5 mr-1.5" /> Limpar

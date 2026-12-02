@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo } from 'react';
 import { useGetApiInventoryKardex } from '@/api/generated/inventory/inventory';
 import { useHasPermission } from '@/hooks/useHasPermission';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -47,12 +47,17 @@ export default function KardexTab({ appliedFilters = {}, filterVersion = 0 }) {
         type: true, quantityChange: true, balanceAfter: true, location: true, sourceDocument: true
     });
 
-    const [page, setPage] = useState(1);
+    const [pagination, setPagination] = useState({ filterVersion, page: 1 });
     const PAGE_SIZE = 20;
 
-    useEffect(() => {
-        setPage(1);
-    }, [filterVersion]);
+    const page = pagination.filterVersion === filterVersion ? pagination.page : 1;
+    const setPage = (updater) => {
+        setPagination((prev) => {
+            const currentPage = prev.filterVersion === filterVersion ? prev.page : 1;
+            const nextPage = typeof updater === 'function' ? updater(currentPage) : updater;
+            return { filterVersion, page: nextPage };
+        });
+    };
 
     const queryParams = { Page: page, PageSize: PAGE_SIZE, ...appliedFilters };
     const { data: apiResponse, isLoading, isFetching } = useGetApiInventoryKardex(

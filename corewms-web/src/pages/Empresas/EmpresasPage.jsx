@@ -19,6 +19,7 @@ export default function EmpresasPage() {
     });
     const empresas = Array.isArray(empresasData) ? empresasData : (empresasData?.items || []);
 
+    const [now] = useState(() => Date.now());
     const [modalOpen, setModalOpen] = useState(false);
     const [empresaSelecionada, setEmpresaSelecionada] = useState(null);
 
@@ -87,7 +88,7 @@ export default function EmpresasPage() {
                                 empresas.map((empresa) => {
                                     const isProd = empresa.environment === 1;
                                     const hasCert = Boolean(empresa.certificateExpiration);
-                                    const isCertExpired = hasCert && new Date(empresa.certificateExpiration) < new Date();
+                                    const isCertExpired = hasCert && new Date(empresa.certificateExpiration).getTime() < now;
 
                                     return (
                                         <TableRow key={empresa.id} className="hover:bg-slate-50/50">

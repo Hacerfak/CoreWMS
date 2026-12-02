@@ -43,6 +43,7 @@ export default function QualidadePage() {
     const canViewCustomers = useHasPermission('customers:view');
     const canViewStockForQuality = useHasPermission(['inventory:view', 'quality:view', 'quality:hold']);
 
+    const [now] = useState(() => Date.now());
     const [currentTab, setCurrentTab] = useState('estoque');
 
     // ==========================================
@@ -579,9 +580,9 @@ export default function QualidadePage() {
                                                         </TableCell>
                                                         <TableCell className="font-mono text-[11px] text-slate-500">
                                                             {ev.resolvedAt ? (
-                                                                Math.round((new Date(ev.resolvedAt) - new Date(ev.createdAt)) / (1000 * 60 * 60)) + ' h'
+                                                                Math.round((new Date(ev.resolvedAt).getTime() - new Date(ev.createdAt).getTime()) / (1000 * 60 * 60)) + ' h'
                                                             ) : (
-                                                                Math.round((new Date() - new Date(ev.createdAt)) / (1000 * 60 * 60)) + ' h (ativo)'
+                                                                Math.round((now - new Date(ev.createdAt).getTime()) / (1000 * 60 * 60)) + ' h (ativo)'
                                                             )}
                                                         </TableCell>
                                                         <TableCell>

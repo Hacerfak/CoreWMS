@@ -9,6 +9,7 @@ export type GetApiAuditLogsParams = {
   EntityName?: string;
   EntityId?: string;
   UserId?: string;
+  ClientIp?: string;
   StartDate?: string;
   EndDate?: string;
   Page?: number;

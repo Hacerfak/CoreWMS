@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
 import { useQueryClient } from '@tanstack/react-query';
@@ -29,7 +29,7 @@ import { Badge } from '@/components/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Building, Map, Plus, Edit, Trash2, Search, ChevronRight, Layers, Loader2, Upload, FileSpreadsheet, Download, Printer } from 'lucide-react';
+import { Building, Plus, Edit, Trash2, Search, ChevronRight, Layers, Loader2, Upload, FileSpreadsheet, Download, Printer } from 'lucide-react';
 import { toast } from 'sonner';
 
 const warehouseSchema = z.object({ code: z.string().min(1), name: z.string().min(1), clearanceHeight: z.coerce.number().min(0.1) });
@@ -118,12 +118,13 @@ export default function LayoutFisicoTab() {
         values: zoneValues
     });
 
-    const { register: regL, handleSubmit: subL, reset: resL, setValue: setValL, watch: watchL, formState: { errors: errL } } = useForm({
+    const { register: regL, handleSubmit: subL, reset: resL, setValue: setValL, control: ctrlL, formState: { errors: errL } } = useForm({
         resolver: zodResolver(locationSchema),
         values: locationValues
     });
 
-    const isLocationActive = watchL('isActive');
+    const isLocationActive = useWatch({ control: ctrlL, name: 'isActive' });
+    const selectedStorageTypeId = useWatch({ control: ctrlL, name: 'storageTypeId' });
 
     const { mutate: createW, isPending: isCreatingW } = usePostApiTopologyWarehouses({
         onSuccess: () => {
@@ -531,7 +532,7 @@ export default function LayoutFisicoTab() {
                                 <div className="space-y-1.5"><Label>Código (Ex: B1) *</Label><Input {...regL('code')} />{errL.code && <p className="text-xs text-rose-500">{errL.code.message}</p>}</div>
                                 <div className="space-y-1.5">
                                     <Label>Tipo de Armazenamento *</Label>
-                                    <Select onValueChange={(v) => setValL('storageTypeId', v)} value={watchL('storageTypeId')}>
+                                    <Select onValueChange={(v) => setValL('storageTypeId', v)} value={selectedStorageTypeId}>
                                         <SelectTrigger><SelectValue placeholder="Selecione..." /></SelectTrigger>
                                         <SelectContent>{storageTypes.map(t => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}</SelectContent>
                                     </Select>
