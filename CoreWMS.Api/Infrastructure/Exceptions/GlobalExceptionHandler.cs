@@ -1,3 +1,4 @@
+using System.Net;
 using FluentValidation;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
@@ -17,7 +18,14 @@ public class GlobalExceptionHandler : IExceptionHandler
 
     public async ValueTask<bool> TryHandleAsync(HttpContext httpContext, Exception exception, CancellationToken cancellationToken)
     {
-        _logger.LogError(exception, "Ocorreu uma exceção: {Message}", exception.Message);
+        var clientIp = ResolveClientIp(httpContext);
+
+        _logger.LogError(
+            exception,
+            "Ocorreu uma exceção: {Message} | ClientIp: {ClientIp} | Path: {Path}",
+            exception.Message,
+            clientIp,
+            httpContext.Request.Path);
 
         var problemDetails = new ProblemDetails
         {
@@ -64,5 +72,24 @@ public class GlobalExceptionHandler : IExceptionHandler
         await httpContext.Response.WriteAsJsonAsync(problemDetails, cancellationToken);
 
         return true;
+    }
+
+    private static string ResolveClientIp(HttpContext context)
+    {
+        var cfIp = context.Request.Headers["CF-Connecting-IP"].FirstOrDefault();
+        if (!string.IsNullOrWhiteSpace(cfIp) && IPAddress.TryParse(cfIp.Trim(), out var parsedCfIp))
+        {
+            return parsedCfIp.ToString();
+        }
+
+        var remoteIp = context.Connection.RemoteIpAddress;
+        if (remoteIp is null)
+        {
+            return "unknown";
+        }
+
+        return remoteIp.IsIPv4MappedToIPv6
+            ? remoteIp.MapToIPv4().ToString()
+            : remoteIp.ToString();
     }
 }
