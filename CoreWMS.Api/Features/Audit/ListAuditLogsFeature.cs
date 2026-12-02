@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using CoreWMS.Api.Core.Models;
 using CoreWMS.Api.Features.Identity.Constants;
 using CoreWMS.Api.Infrastructure.Audit;
@@ -9,7 +10,15 @@ using MongoDB.Driver;
 namespace CoreWMS.Api.Features.Audit;
 
 // 1. Request
-public record AuditLogFilterQuery(string? EntityName, string? EntityId, string? UserId, DateTime? StartDate, DateTime? EndDate, int Page = 1, int PageSize = 20) : IRequest<IResult>;
+public record AuditLogFilterQuery(
+    string? EntityName,
+    string? EntityId,
+    string? UserId,
+    string? ClientIp,
+    DateTime? StartDate,
+    DateTime? EndDate,
+    int Page = 1,
+    int PageSize = 20) : IRequest<IResult>;
 
 // 2. Validator
 public class AuditLogFilterQueryValidator : AbstractValidator<AuditLogFilterQuery>
@@ -45,6 +54,9 @@ public class ListAuditLogsHandler : IRequestHandler<AuditLogFilterQuery, IResult
 
         if (!string.IsNullOrWhiteSpace(request.UserId))
             filter &= builder.Eq(x => x.UserId, request.UserId);
+
+        if (!string.IsNullOrWhiteSpace(request.ClientIp))
+            filter &= builder.Regex(x => x.ClientIp, new MongoDB.Bson.BsonRegularExpression(Regex.Escape(request.ClientIp.Trim()), "i"));
 
         if (request.StartDate.HasValue)
             filter &= builder.Gte(x => x.Timestamp, request.StartDate.Value.ToUniversalTime());

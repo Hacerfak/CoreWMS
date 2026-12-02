@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Claims;
 using CoreWMS.Api.Core.Entities;
 using CoreWMS.Api.Features.Identity.Entities;
@@ -368,7 +369,6 @@ public class ApplicationDbContext : DbContext
             b.HasOne(x => x.Product).WithMany().HasForeignKey(x => x.ProductId).OnDelete(DeleteBehavior.Restrict);
             b.HasOne(x => x.PackagingType).WithMany().HasForeignKey(x => x.PackagingTypeId).OnDelete(DeleteBehavior.Restrict);
             b.HasOne(x => x.CurrentLocation).WithMany().HasForeignKey(x => x.CurrentLocationId).OnDelete(DeleteBehavior.Restrict);
-
         });
 
         builder.Entity<InventoryTransaction>(b =>
@@ -878,10 +878,34 @@ public class ApplicationDbContext : DbContext
         });
     }
 
+    private string? ResolveClientIp()
+    {
+        var context = _httpContextAccessor.HttpContext;
+        if (context is null)
+            return null;
+
+        var cfIp = context.Request.Headers["CF-Connecting-IP"].FirstOrDefault();
+        if (!string.IsNullOrWhiteSpace(cfIp) && IPAddress.TryParse(cfIp.Trim(), out var parsedCfIp))
+        {
+            return parsedCfIp.IsIPv4MappedToIPv6
+                ? parsedCfIp.MapToIPv4().ToString()
+                : parsedCfIp.ToString();
+        }
+
+        var remoteIp = context.Connection.RemoteIpAddress;
+        if (remoteIp is null)
+            return null;
+
+        return remoteIp.IsIPv4MappedToIPv6
+            ? remoteIp.MapToIPv4().ToString()
+            : remoteIp.ToString();
+    }
+
     public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
         var userId = _httpContextAccessor.HttpContext?.User?.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "0";
         var userName = _httpContextAccessor.HttpContext?.User?.FindFirst(ClaimTypes.Name)?.Value ?? "Sistema";
+        var clientIp = ResolveClientIp();
         var entries = ChangeTracker.Entries<AuditableEntity>().ToList();
         var auditLogs = new List<AuditLog>();
 
@@ -895,7 +919,8 @@ public class ApplicationDbContext : DbContext
                 EntityName = entry.Entity.GetType().Name,
                 EntityId = entry.Entity.Id.ToString(),
                 UserId = userId,
-                UserName = userName
+                UserName = userName,
+                ClientIp = clientIp
             };
 
             if (entry.State == EntityState.Added)

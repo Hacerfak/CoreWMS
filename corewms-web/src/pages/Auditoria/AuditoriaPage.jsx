@@ -10,11 +10,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { DateRangePicker } from '@/components/ui/date-range-picker';
-import { ScrollText, Search, Loader2, FilterX, Eye, ChevronLeft, ChevronRight, ShieldAlert } from 'lucide-react';
+import { ScrollText, Search, Loader2, FilterX, Eye, ChevronLeft, ChevronRight, ShieldAlert, Globe } from 'lucide-react';
 
 const filterSchema = z.object({
     entityName: z.string().optional(),
     userId: z.string().optional(),
+    clientIp: z.string().optional(),
 });
 
 export default function AuditoriaPage() {
@@ -41,7 +42,7 @@ export default function AuditoriaPage() {
 
     const { register, handleSubmit, reset } = useForm({
         resolver: zodResolver(filterSchema),
-        defaultValues: { entityName: '', userId: '' }
+        defaultValues: { entityName: '', userId: '', clientIp: '' }
     });
 
     const { data: apiResponse, isLoading, isFetching } = useGetApiAuditLogs(
@@ -91,15 +92,16 @@ export default function AuditoriaPage() {
         }
 
         setAppliedFilters({
-            EntityName: data.entityName || undefined,
-            UserId: data.userId || undefined,
+            EntityName: data.entityName?.trim() || undefined,
+            UserId: data.userId?.trim() || undefined,
+            ClientIp: data.clientIp?.trim() || undefined,
             StartDate: startString,
             EndDate: endString,
         });
     };
 
     const handleClearFilters = () => {
-        reset({ entityName: '', userId: '' });
+        reset({ entityName: '', userId: '', clientIp: '' });
         setDateRange(undefined);
         setPage(1);
         setAppliedFilters({});
@@ -126,13 +128,17 @@ export default function AuditoriaPage() {
             <div className="bg-white border border-slate-200/60 rounded-xl shadow-xs flex-1 flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-2 duration-300">
                 {/* BARRA DE FILTROS COM DATE RANGE PICKER SHADCN */}
                 <form onSubmit={handleSubmit(onSubmitFilters)} className="p-4 border-b border-slate-100 bg-slate-50/50 flex flex-wrap items-end gap-3">
-                    <div className="space-y-1.5 flex-1 min-w-[180px]">
+                    <div className="space-y-1.5 flex-1 min-w-[160px]">
                         <label className="text-xs font-semibold text-slate-500">Tabela/Entidade</label>
                         <Input placeholder="Ex: Customer" {...register('entityName')} className="bg-white h-9 text-xs" />
                     </div>
-                    <div className="space-y-1.5 flex-1 min-w-[180px]">
+                    <div className="space-y-1.5 flex-1 min-w-[160px]">
                         <label className="text-xs font-semibold text-slate-500">ID do Usuário</label>
                         <Input placeholder="GUID do usuário..." {...register('userId')} className="bg-white h-9 text-xs" />
+                    </div>
+                    <div className="space-y-1.5 flex-1 min-w-[160px]">
+                        <label className="text-xs font-semibold text-slate-500">IP de Origem</label>
+                        <Input placeholder="IPv4 ou IPv6..." {...register('clientIp')} className="bg-white h-9 text-xs" />
                     </div>
 
                     {/* Seletor Oficial Shadcn */}
@@ -158,6 +164,7 @@ export default function AuditoriaPage() {
                             <TableRow>
                                 <TableHead>Data/Hora</TableHead>
                                 <TableHead>Usuário</TableHead>
+                                <TableHead>IP de Origem</TableHead>
                                 <TableHead>Ação</TableHead>
                                 <TableHead>Entidade</TableHead>
                                 <TableHead>Registro Afetado (ID)</TableHead>
@@ -166,9 +173,9 @@ export default function AuditoriaPage() {
                         </TableHeader>
                         <TableBody>
                             {isLoading ? (
-                                <TableRow><TableCell colSpan={6} className="h-24 text-center"><Loader2 className="h-6 w-6 animate-spin text-blue-600 mx-auto" /></TableCell></TableRow>
+                                <TableRow><TableCell colSpan={7} className="h-24 text-center"><Loader2 className="h-6 w-6 animate-spin text-blue-600 mx-auto" /></TableCell></TableRow>
                             ) : logs.length === 0 ? (
-                                <TableRow><TableCell colSpan={6} className="h-24 text-center text-slate-500">Nenhum registro de auditoria encontrado.</TableCell></TableRow>
+                                <TableRow><TableCell colSpan={7} className="h-24 text-center text-slate-500">Nenhum registro de auditoria encontrado.</TableCell></TableRow>
                             ) : (
                                 logs.map((log) => (
                                     <TableRow key={log.id} className="hover:bg-slate-50/50">
@@ -180,6 +187,9 @@ export default function AuditoriaPage() {
                                                 <span className="font-medium text-slate-900">{log.userName || 'Sistema'}</span>
                                                 <span className="text-[10px] font-mono text-slate-400" title="ID">{log.userId}</span>
                                             </div>
+                                        </TableCell>
+                                        <TableCell className="text-xs font-mono text-slate-600">
+                                            {log.clientIp || <span className="text-slate-400 italic">Interno</span>}
                                         </TableCell>
                                         <TableCell>{getActionBadge(log.action)}</TableCell>
                                         <TableCell className="font-medium text-slate-900">{log.entityName}</TableCell>
@@ -222,8 +232,14 @@ export default function AuditoriaPage() {
                         <DialogTitle className="text-slate-900 flex items-center gap-2">
                             <ScrollText className="text-blue-600" size={20} /> Detalhes do Registro
                         </DialogTitle>
-                        <DialogDescription className="text-slate-500">
-                            Propriedades afetadas na entidade <strong className="text-slate-800">{selectedLog?.entityName}</strong>.
+                        <DialogDescription className="text-slate-500 flex flex-wrap items-center gap-x-4 gap-y-1">
+                            <span>
+                                Propriedades afetadas na entidade <strong className="text-slate-800">{selectedLog?.entityName}</strong>.
+                            </span>
+                            <span className="inline-flex items-center gap-1 font-mono text-xs text-slate-600 bg-slate-100 px-2 py-0.5 rounded">
+                                <Globe size={12} className="text-slate-400" />
+                                {selectedLog?.clientIp || 'Interno (Sistema)'}
+                            </span>
                         </DialogDescription>
                     </DialogHeader>
                     <div className="bg-slate-900 rounded-lg p-4 mt-2 overflow-auto max-h-[500px]">

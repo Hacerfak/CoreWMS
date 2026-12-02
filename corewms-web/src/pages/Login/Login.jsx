@@ -65,7 +65,18 @@ export default function Login() {
             },
             onError: (err) => {
                 setIsRedirecting(false);
-                const message = err.response?.data?.detail || err.response?.data?.message || 'E-mail ou senha inválidos.';
+
+                if (!err.response) {
+                    setErrorMsg('Não foi possível conectar ao servidor. Verifique sua conexão e tente novamente.');
+                    return;
+                }
+
+                const message =
+                    err.friendlyMessage ||
+                    err.response?.data?.detail ||
+                    err.response?.data?.message ||
+                    'E-mail ou senha inválidos.';
+
                 setErrorMsg(message);
             }
         }
