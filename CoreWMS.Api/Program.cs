@@ -49,10 +49,11 @@ BsonSerializer.RegisterSerializer(new GuidSerializer(GuidRepresentation.Standard
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ITenantProvider, TenantProvider>();
 
-// Configuração de Proxy Reverso (Nginx -> Kestrel) para identificar o IP real do cliente
+// Configuração de Proxy Reverso (Cloudflare -> Nginx -> Kestrel) para identificar o IP real do cliente
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.ForwardLimit = 2;
     options.KnownIPNetworks.Clear();
     options.KnownProxies.Clear();
 });
