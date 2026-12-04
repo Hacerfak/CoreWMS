@@ -11,7 +11,8 @@ import {
     formatUnitRate,
     formatNumber,
     extractNfeNumber,
-    aggregatePackagingRows
+    aggregatePackagingRows,
+    consolidateDailyItems
 } from './billingUtils';
 
 export default function VisaoPorServicosTab({
@@ -36,10 +37,38 @@ export default function VisaoPorServicosTab({
             {services.map(serviceGroup => {
                 const isExpanded = expandedServiceIds.includes(serviceGroup.serviceId);
                 const isAdValorem = serviceGroup.category === 'ad_valorem';
+                const { consolidatedDailies, otherItems } = consolidateDailyItems(serviceGroup.items || []);
+
+                // Achata cada faixa de saldo em um registro próprio na tabela
+                const dailyRangeRows = consolidatedDailies.flatMap(daily =>
+                    (daily.ranges || []).map((range, idx) => ({
+                        id: `${daily.id}_range_${idx}`,
+                        isDailyRange: true,
+                        isAdValorem: daily.isAdValorem,
+                        nfeNumber: daily.nfeNumber,
+                        description: daily.description,
+                        startDate: range.startDate,
+                        endDate: range.endDate,
+                        daysCount: range.daysCount,
+                        dailyVolume: range.dailyVolume,
+                        quantityTotal: range.totalDailies,
+                        unitRate: range.unitRate,
+                        serviceTotal: range.totalAmount,
+                        packagingLabel: range.packagingLabel
+                    }))
+                );
+
+                const hasConsolidatedDailies = dailyRangeRows.length > 0;
+                const displayRows = [...dailyRangeRows, ...otherItems];
+
+                const totalDailiesInService = dailyRangeRows.reduce(
+                    (acc, row) => acc + Number(row.quantityTotal || 0),
+                    0
+                );
 
                 return (
                     <Card key={serviceGroup.serviceId} className="border-slate-200/80 bg-white shadow-2xs overflow-hidden transition-all">
-                        {/* CABEÇALHO DO SERVIÇO (APENAS IDENTIFICAÇÃO E TOTAL COBRADO NO CICLO) */}
+                        {/* CABEÇALHO DO SERVIÇO */}
                         <div
                             onClick={() => toggleServiceExpand(serviceGroup.serviceId)}
                             className="p-4 bg-slate-50/70 hover:bg-slate-100/60 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer border-b"
@@ -64,13 +93,15 @@ export default function VisaoPorServicosTab({
                                             {serviceGroup.isDaily ? '⚡ Diário Automático' : '📦 Evento Operacional'}
                                         </Badge>
                                         <span className="text-xs text-slate-400 font-mono">
-                                            ({serviceGroup.items.length} lançamento{serviceGroup.items.length !== 1 ? 's' : ''})
+                                            {hasConsolidatedDailies
+                                                ? `(${consolidatedDailies.length} NF-e${consolidatedDailies.length !== 1 ? 's' : ''} • ${formatNumber(totalDailiesInService)} diárias)`
+                                                : `(${serviceGroup.items.length} lançamento${serviceGroup.items.length !== 1 ? 's' : ''})`}
                                         </span>
                                     </div>
                                     <p className="text-[11px] text-slate-500 mt-0.5">
                                         {isAdValorem
-                                            ? 'Seguro cobrado sobre o valor patrimonial das mercadorias sob custódia'
-                                            : (serviceGroup.isDaily ? 'Apuração contínua de permanência diária no armazém' : 'Tarifação por movimentação física / handling de embalagens')}
+                                            ? 'Seguro cobrado sobre o valor patrimonial das mercadorias sob custódia (consolidado por NF-e)'
+                                            : (serviceGroup.isDaily ? 'Apuração contínua de permanência diária no armazém (consolidada por NF-e)' : 'Tarifação por movimentação física / handling de embalagens')}
                                     </p>
                                 </div>
                             </div>
@@ -84,24 +115,108 @@ export default function VisaoPorServicosTab({
                             </div>
                         </div>
 
-                        {/* LISTA LIMPA DE LANÇAMENTOS POR NOTA FISCAL */}
+                        {/* LISTA DE LANÇAMENTOS */}
                         {isExpanded && (
                             <CardContent className="p-0 border-t bg-white animate-in fade-in duration-200">
                                 <Table>
                                     <TableHeader className="bg-slate-50/80">
                                         <TableRow>
                                             <TableHead className="w-8"></TableHead>
-                                            <TableHead className="w-28 text-xs">Data Cobrança</TableHead>
-                                            <TableHead className="w-36 text-xs">Doc. Origem</TableHead>
-                                            <TableHead className="text-xs">Descrição / Operação</TableHead>
+                                            <TableHead className="w-44 text-xs">
+                                                {hasConsolidatedDailies ? 'Período Apurado' : 'Data Cobrança'}
+                                            </TableHead>
+                                            <TableHead className="w-32 text-xs">Doc. Origem</TableHead>
+                                            <TableHead className="text-xs">Descrição</TableHead>
+                                            {hasConsolidatedDailies && (
+                                                <TableHead className="text-right text-xs w-28">Total Diárias</TableHead>
+                                            )}
                                             <TableHead className="text-right text-xs w-36">Valor R$</TableHead>
-                                            <TableHead className="text-xs">Observações</TableHead>
+                                            {!hasConsolidatedDailies && (
+                                                <TableHead className="text-xs">Observações</TableHead>
+                                            )}
                                             <TableHead className="text-right w-12"></TableHead>
                                         </TableRow>
                                     </TableHeader>
                                     <TableBody>
-                                        {serviceGroup.items.map(item => {
+                                        {displayRows.map(item => {
                                             const isItemDetailExpanded = expandedItemDetailId === item.id;
+
+                                            // LINHA DE FAIXA DE DIÁRIAS (QUEBRA QUANDO HÁ ALTERAÇÃO DE VOLUME)
+                                            if (item.isDailyRange) {
+                                                const startStr = formatDatePtBr(item.startDate);
+                                                const endStr = formatDatePtBr(item.endDate);
+                                                const periodLabel = startStr === endStr ? startStr : `${startStr} a ${endStr}`;
+
+                                                return (
+                                                    <React.Fragment key={item.id}>
+                                                        <TableRow
+                                                            onClick={() => setExpandedItemDetailId(isItemDetailExpanded ? null : item.id)}
+                                                            className="hover:bg-slate-50/60 font-mono text-xs cursor-pointer"
+                                                        >
+                                                            <TableCell>
+                                                                <Button
+                                                                    variant="ghost"
+                                                                    size="sm"
+                                                                    className="h-6 w-6 p-0 text-slate-400 hover:text-slate-800"
+                                                                    title="Ver saldo diário do período"
+                                                                >
+                                                                    {isItemDetailExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                                                                </Button>
+                                                            </TableCell>
+                                                            <TableCell className="text-slate-600">
+                                                                <div>{periodLabel}</div>
+                                                                <span className="text-[10px] text-slate-400 font-sans">
+                                                                    {item.daysCount} dia{item.daysCount !== 1 ? 's' : ''} apurado{item.daysCount !== 1 ? 's' : ''}
+                                                                </span>
+                                                            </TableCell>
+                                                            <TableCell>
+                                                                {item.nfeNumber && item.nfeNumber !== 'Estoque Consolidado' ? (
+                                                                    <Badge variant="outline" className="text-[10px] font-mono bg-blue-50 text-blue-800 border-blue-200">
+                                                                        NF {item.nfeNumber}
+                                                                    </Badge>
+                                                                ) : (
+                                                                    <span className="text-[10px] text-slate-400 font-sans italic">Consolidado</span>
+                                                                )}
+                                                            </TableCell>
+                                                            <TableCell className="font-sans text-slate-800 font-medium">
+                                                                {item.description}
+                                                            </TableCell>
+                                                            <TableCell className="text-right font-bold text-slate-900">
+                                                                {formatNumber(item.quantityTotal)}
+                                                            </TableCell>
+                                                            <TableCell className="text-right font-bold text-emerald-700">
+                                                                {formatCurrency(item.serviceTotal)}
+                                                            </TableCell>
+                                                            <TableCell className="text-right"></TableCell>
+                                                        </TableRow>
+
+                                                        {isItemDetailExpanded && (
+                                                            <TableRow className="bg-slate-50/80">
+                                                                <TableCell colSpan={7} className="p-3">
+                                                                    <div className="bg-white border border-slate-200 rounded-lg p-3 flex flex-wrap items-center justify-between gap-3 text-xs font-mono">
+                                                                        <div className="flex items-center gap-2">
+                                                                            <span className="font-sans font-semibold text-slate-500">Saldo Diário no Período:</span>
+                                                                            <Badge variant="outline" className="bg-slate-50 text-slate-800 border-slate-300 font-bold">
+                                                                                {item.packagingLabel}
+                                                                            </Badge>
+                                                                        </div>
+                                                                        <div className="text-slate-600 flex flex-wrap items-center gap-3">
+                                                                            <span>
+                                                                                {item.daysCount} dia{item.daysCount !== 1 ? 's' : ''} &times; {formatNumber(item.dailyVolume)} vol/dia = <strong className="text-slate-900">{formatNumber(item.quantityTotal)} diárias</strong>
+                                                                            </span>
+                                                                            <span className="text-blue-700 font-semibold">
+                                                                                Tarifa: {formatUnitRate(item.unitRate)}
+                                                                            </span>
+                                                                        </div>
+                                                                    </div>
+                                                                </TableCell>
+                                                            </TableRow>
+                                                        )}
+                                                    </React.Fragment>
+                                                );
+                                            }
+
+                                            // LINHA INDIVIDUAL (EVENTOS OPERACIONAIS E AVULSOS)
                                             const docNum = extractNfeNumber(item);
                                             const aggregatedPacks = aggregatePackagingRows(item.statementDataJson, item.quantityTotal, item.serviceTotal, isAdValorem);
                                             const hasStatement = Boolean(item.statementDataJson);
@@ -142,15 +257,19 @@ export default function VisaoPorServicosTab({
                                                                 </span>
                                                             )}
                                                         </TableCell>
-
-                                                        {/* VALOR COBRADO */}
+                                                        {hasConsolidatedDailies && (
+                                                            <TableCell className="text-right font-bold text-slate-900">
+                                                                {formatNumber(item.quantityTotal)}
+                                                            </TableCell>
+                                                        )}
                                                         <TableCell className="text-right font-bold text-emerald-700">
                                                             {formatCurrency(item.serviceTotal)}
                                                         </TableCell>
-
-                                                        <TableCell className="text-slate-500 font-sans text-[11px] truncate max-w-xs" title={item.manualNotes}>
-                                                            {formatNotesWithLocalTime(item.manualNotes)}
-                                                        </TableCell>
+                                                        {!hasConsolidatedDailies && (
+                                                            <TableCell className="text-slate-500 font-sans text-[11px] truncate max-w-xs" title={item.manualNotes}>
+                                                                {formatNotesWithLocalTime(item.manualNotes)}
+                                                            </TableCell>
+                                                        )}
                                                         <TableCell className="text-right">
                                                             {isDraft && (
                                                                 <Button
@@ -166,7 +285,6 @@ export default function VisaoPorServicosTab({
                                                         </TableCell>
                                                     </TableRow>
 
-                                                    {/* TABELA EXPANDIDA COM A TARIFICAÇÃO E COMPOSIÇÃO CONSOLIDADA */}
                                                     {isItemDetailExpanded && hasStatement && (
                                                         <TableRow className="bg-slate-50/80">
                                                             <TableCell colSpan={7} className="p-3">
@@ -174,9 +292,7 @@ export default function VisaoPorServicosTab({
                                                                     <div className="flex items-center justify-between border-b pb-1 text-xs">
                                                                         <span className="font-bold uppercase text-slate-700 flex items-center gap-1 font-sans">
                                                                             <Sparkles size={13} className="text-emerald-600" />
-                                                                            {isAdValorem
-                                                                                ? 'Base de Cálculo Patrimonial & Alíquota de Seguro por Embalagem'
-                                                                                : 'Tarifação Consolidada por Tipo de Embalagem'}
+                                                                            Tarifação Consolidada por Tipo de Embalagem
                                                                         </span>
                                                                         <span className="font-mono text-[10px] text-slate-400">Data Ref: {formatDatePtBr(item.chargeDate)}</span>
                                                                     </div>
@@ -187,14 +303,7 @@ export default function VisaoPorServicosTab({
                                                                                     <TableHead className="text-[10px]">Tipo</TableHead>
                                                                                     <TableHead className="text-[10px]">Descrição da Embalagem</TableHead>
                                                                                     <TableHead className="text-right text-[10px]">Volumes</TableHead>
-                                                                                    {isAdValorem ? (
-                                                                                        <>
-                                                                                            <TableHead className="text-right text-[10px]">Base em Estoque (R$)</TableHead>
-                                                                                            <TableHead className="text-right text-[10px]">Alíquota Diária</TableHead>
-                                                                                        </>
-                                                                                    ) : (
-                                                                                        <TableHead className="text-right text-[10px]">Tarifa Unitária (R$)</TableHead>
-                                                                                    )}
+                                                                                    <TableHead className="text-right text-[10px]">Tarifa Unitária (R$)</TableHead>
                                                                                     <TableHead className="text-right text-[10px]">Subtotal (R$)</TableHead>
                                                                                 </TableRow>
                                                                             </TableHeader>
@@ -212,22 +321,9 @@ export default function VisaoPorServicosTab({
                                                                                         <TableCell className="text-right font-bold text-slate-900">
                                                                                             {formatNumber(rec.volumeCount)}
                                                                                         </TableCell>
-
-                                                                                        {isAdValorem ? (
-                                                                                            <>
-                                                                                                <TableCell className="text-right font-bold text-slate-800">
-                                                                                                    {formatCurrency(rec.baseCalculation)}
-                                                                                                </TableCell>
-                                                                                                <TableCell className="text-right text-emerald-800 font-bold">
-                                                                                                    {formatUnitRate(rec.unitValue)}
-                                                                                                </TableCell>
-                                                                                            </>
-                                                                                        ) : (
-                                                                                            <TableCell className="text-right font-bold text-slate-800">
-                                                                                                {formatUnitRate(rec.unitValue)}
-                                                                                            </TableCell>
-                                                                                        )}
-
+                                                                                        <TableCell className="text-right font-bold text-slate-800">
+                                                                                            {formatUnitRate(rec.unitValue)}
+                                                                                        </TableCell>
                                                                                         <TableCell className="text-right font-bold text-emerald-700">
                                                                                             {formatCurrency(rec.totalValue)}
                                                                                         </TableCell>

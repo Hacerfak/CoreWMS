@@ -17,31 +17,36 @@ public static class BillingCycleHtmlGenerator
   {
     var customer = cycle.Customer;
 
-    var tz = GetBrasiliaTimeZone();
-    var startLocal = TimeZoneInfo.ConvertTimeFromUtc(cycle.StartDate, tz);
-    var endLocal = TimeZoneInfo.ConvertTimeFromUtc(cycle.EndDate, tz);
+    var startDisplay = FormatCycleBoundaryDate(cycle.StartDate);
+    var endDisplay = FormatCycleBoundaryDate(cycle.EndDate);
 
-    // 1. Cálculos de Totais dos Indicadores
-    decimal dailyTotal = 0;
-    decimal eventsTotal = 0;
-    decimal manualTotal = 0;
+    // 1. Classificação dos itens do ciclo
+    var dailyItems = new List<BillingItem>();
+    var operationalItems = new List<BillingItem>();
+    var manualItems = new List<BillingItem>();
 
     foreach (var item in cycle.Items)
     {
-      var isManual = item.DocumentType?.Equals("Manual", StringComparison.OrdinalIgnoreCase) == true ||
-                     (!item.DocumentId.HasValue && string.IsNullOrWhiteSpace(item.StatementDataJson) && item.DocumentType != "Diária de Estoque");
-
-      var desc = (item.Description ?? "").ToLowerInvariant();
-
-      if (isManual) manualTotal += item.ServiceTotal;
-      else if (desc.Contains("armazenagem") || desc.Contains("ad-valorem") || desc.Contains("seguro") || item.DocumentType == "Diária de Estoque")
-        dailyTotal += item.ServiceTotal;
+      if (IsManualItem(item))
+      {
+        manualItems.Add(item);
+      }
+      else if (IsDailyItem(item))
+      {
+        dailyItems.Add(item);
+      }
       else
-        eventsTotal += item.ServiceTotal;
+      {
+        operationalItems.Add(item);
+      }
     }
 
-    // 2. Agrupamento por NF-e com Cronologia Detalhada
-    var nfeGroups = GroupItemsByNfeDetailed(cycle);
+    decimal dailyTotal = dailyItems.Sum(i => i.ServiceTotal);
+    decimal eventsTotal = operationalItems.Sum(i => i.ServiceTotal);
+    decimal manualTotal = manualItems.Sum(i => i.ServiceTotal);
+
+    // 2. Consolidação das diárias por NF-e + Serviço + Faixa de Saldo
+    var condensedDailies = BuildCondensedDailyRows(dailyItems);
 
     // 3. Montagem do HTML
     var sb = new StringBuilder();
@@ -103,20 +108,6 @@ public static class BillingCycleHtmlGenerator
     cursor: pointer;
   }}
   .btn-print:hover {{ background: #1d4ed8; }}
-  .btn-csv {{
-    background: #059669;
-    color: #ffffff;
-    border: none;
-    padding: 7px 16px;
-    font-size: 12px;
-    font-weight: 700;
-    border-radius: 6px;
-    cursor: pointer;
-    text-decoration: none;
-    display: inline-flex;
-    align-items: center;
-  }}
-  .btn-csv:hover {{ background: #047857; }}
   .btn-close {{
     background: #334155;
     color: #ffffff;
@@ -133,7 +124,7 @@ public static class BillingCycleHtmlGenerator
     width: 200mm;
     margin: 64px auto 30px auto;
     background: #ffffff;
-    padding: 16mm 14mm;
+    padding: 14mm 12mm;
     box-shadow: 0 4px 15px rgba(0,0,0,0.15);
     border-radius: 4px;
     min-height: 285mm;
@@ -142,7 +133,7 @@ public static class BillingCycleHtmlGenerator
   .header-table {{
     width: 100%;
     border-collapse: collapse;
-    margin-bottom: 14px;
+    margin-bottom: 12px;
   }}
   .header-table td {{
     vertical-align: top;
@@ -195,7 +186,7 @@ public static class BillingCycleHtmlGenerator
     display: grid;
     grid-template-columns: repeat(4, 1fr);
     gap: 8px;
-    margin-bottom: 18px;
+    margin-bottom: 16px;
   }}
   .card-box {{
     border-radius: 6px;
@@ -242,39 +233,24 @@ public static class BillingCycleHtmlGenerator
     border-bottom: 2px solid #cbd5e1;
   }}
 
-  .nfe-card-block {{
-    border: 1px solid #cbd5e1;
-    border-radius: 6px;
-    margin-bottom: 14px;
-    overflow: hidden;
-    page-break-inside: avoid;
-  }}
-  .nfe-card-header {{
-    background: #f1f5f9;
-    padding: 8px 12px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    border-bottom: 1px solid #cbd5e1;
-  }}
-
   .data-table {{
     width: 100%;
     border-collapse: collapse;
+    margin-bottom: 10px;
   }}
   .data-table th {{
     background: #1e3a8a;
     color: #ffffff;
-    font-size: 9px;
+    font-size: 8.5px;
     font-weight: 700;
     text-transform: uppercase;
-    padding: 5px 8px;
+    padding: 5px 7px;
     border: 1px solid #1e3a8a;
   }}
   .data-table td {{
-    padding: 5px 8px;
+    padding: 5px 7px;
     border: 1px solid #e2e8f0;
-    font-size: 10px;
+    font-size: 9.5px;
   }}
   .data-table tr:nth-child(even) td {{
     background: #f8fafc;
@@ -291,6 +267,17 @@ public static class BillingCycleHtmlGenerator
     border-top: 2px solid #cbd5e1;
   }}
 
+  .grand-total-box {{
+    margin-top: 16px;
+    background: #0f172a;
+    color: #ffffff;
+    border-radius: 6px;
+    padding: 10px 14px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }}
+
   .badge-tag {{
     display: inline-block;
     background: #e0f2fe;
@@ -298,16 +285,26 @@ public static class BillingCycleHtmlGenerator
     border: 1px solid #bae6fd;
     border-radius: 4px;
     padding: 1px 5px;
-    font-size: 9px;
+    font-size: 8.5px;
     font-family: monospace;
     font-weight: 700;
   }}
-
   .badge-storage {{ background: #f3e8ff; color: #6b21a8; border-color: #d8b4fe; }}
   .badge-advalorem {{ background: #ecfdf5; color: #047857; border-color: #a7f3d0; }}
+  .badge-manual {{ background: #fef3c7; color: #92400e; border-color: #fde68a; }}
+
+  .empty-note {{
+    padding: 10px;
+    text-align: center;
+    color: #64748b;
+    font-style: italic;
+    font-size: 10px;
+    border: 1px dashed #cbd5e1;
+    border-radius: 6px;
+  }}
 
   .footer-bar {{
-    margin-top: 24px;
+    margin-top: 20px;
     padding-top: 8px;
     border-top: 1px solid #e2e8f0;
     display: flex;
@@ -351,11 +348,11 @@ public static class BillingCycleHtmlGenerator
     <tr>
       <td>
         <h1 class=""doc-title"">EXTRATO DE FATURAMENTO LOGÍSTICO</h1>
-        <p class=""doc-subtitle"">Armazenagem Geral, Custódia 3PL & Movimentação Operacional</p>
+        <p class=""doc-subtitle"">Armazenagem Geral, Custódia 3PL &amp; Movimentação Operacional</p>
       </td>
       <td class=""period-badge"">
         <div style=""font-size: 13px; font-weight: 800; color: #1e3a8a;"">Competência: {cycle.ReferenceMonth}</div>
-        <div style=""color: #64748b; font-size: 10px; margin-top: 2px;"">Período: {startLocal:dd/MM/yyyy} a {endLocal:dd/MM/yyyy}</div>
+        <div style=""color: #64748b; font-size: 10px; margin-top: 2px;"">Período: {startDisplay} a {endDisplay}</div>
       </td>
     </tr>
   </table>
@@ -374,8 +371,8 @@ public static class BillingCycleHtmlGenerator
     </div>
     <div class=""meta-col"" style=""text-align: right;"">
       <span class=""meta-label"">Status da Fatura</span>
-      <span class=""meta-value"" style=""color: {(cycle.Status.ToString() == "Draft" ? "#16a34a" : "#475569")};"">
-        {(cycle.Status.ToString() == "Draft" ? "🟢 Em Aberto (Acumulando)" : "🔒 Fatura Fechada")}
+      <span class=""meta-value"" style=""color: {(cycle.Status == BillingStatus.Draft ? "#16a34a" : "#475569")};"">
+        {(cycle.Status == BillingStatus.Draft ? "🟢 Em Aberto (Acumulando)" : "🔒 Fatura Fechada")}
       </span>
       <span style=""font-size: 9px; color: #64748b;"">Emissão: {emissaoData:dd/MM/yyyy HH:mm}</span>
     </div>
@@ -401,123 +398,173 @@ public static class BillingCycleHtmlGenerator
     </div>
   </div>
 
-  <!-- SEÇÃO 1: CONSOLIDADO E CRONOLOGIA POR NOTA FISCAL (CUSTÓDIA 3PL) -->
-  <div class=""section-title"">1. Extrato Cronológico por Nota Fiscal de Entrada (Custódia 3PL)</div>");
+  <!-- SEÇÃO 1: DIÁRIAS CONSOLIDADAS POR NOTA FISCAL E FAIXA DE SALDO -->
+  <div class=""section-title"">1. Diárias Consolidadas por Nota Fiscal (Armazenagem &amp; Ad Valorem)</div>");
 
-    foreach (var nfe in nfeGroups)
+    if (condensedDailies.Count == 0)
     {
-      sb.Append($@"
-  <div class=""nfe-card-block"">
-    <div class=""nfe-card-header"">
-      <div>
-        <span class=""font-mono font-bold"" style=""font-size: 12px; color: #1e3a8a;"">{nfe.NfeNumber}</span>
-        <span style=""color: #64748b; font-size: 10px; margin-left: 8px;"">Entrada: {nfe.EntryDate:dd/MM/yyyy}</span>
-      </div>
-      <div class=""text-right"">
-        <span style=""font-size: 9px; color: #64748b; text-transform: uppercase; font-family: monospace;"">Total Acumulado na NF: </span>
-        <strong class=""font-mono"" style=""font-size: 12px; color: #15803d;"">R$ {nfe.TotalAmount.ToString("N2", PtBr)}</strong>
-      </div>
-    </div>
-    <table class=""data-table"">
-      <thead>
-        <tr>
-          <th style=""text-align: center; width: 75px;"">Data Ref</th>
-          <th style=""text-align: left; width: 130px;"">Serviço / Categoria</th>
-          <th style=""text-align: left; width: 140px;"">Operação / Descrição</th>
-          <th style=""text-align: left;"">Embalagens & Detalhe</th>
-          <th class=""text-right"" style=""width: 55px;"">Volumes</th>
-          <th class=""text-right"" style=""width: 85px;"">Base Cálculo R$</th>
-          <th class=""text-right"" style=""width: 90px;"">Tarifa Unitária</th>
-          <th class=""text-right"" style=""width: 80px;"">Valor Cobrado</th>
-        </tr>
-      </thead>
-      <tbody>");
-
-      foreach (var occ in nfe.Occurrences.OrderBy(o => o.Date).ThenBy(o => o.Description))
-      {
-        var isAdValorem = occ.Type.Contains("Ad-Valorem", StringComparison.OrdinalIgnoreCase) || occ.Type.Contains("Seguro", StringComparison.OrdinalIgnoreCase);
-
-        foreach (var p in occ.DetailedPacks)
-        {
-          string badgeClass = isAdValorem ? "badge-advalorem" : (occ.Type.Contains("Armazenagem", StringComparison.OrdinalIgnoreCase) ? "badge-storage" : "");
-          string baseCalculoStr = isAdValorem && p.BaseCalculation > 0 ? $"R$ {p.BaseCalculation.ToString("N2", PtBr)}" : "-";
-
-          sb.Append($@"
-        <tr>
-          <td class=""text-center font-mono"" style=""color: #475569;"">{occ.Date:dd/MM/yyyy}</td>
-          <td><span class=""badge-tag {badgeClass}"">{occ.Type}</span></td>
-          <td style=""font-size: 9.5px; color: #334155;"">{occ.Description}</td>
-          <td class=""font-bold font-mono"">{p.VolumeCount:N0} {p.PackagingCode} <span style=""font-size: 9px; font-weight: normal; color: #64748b;"">({p.Description})</span></td>
-          <td class=""text-right font-mono"">{p.VolumeCount:N0}</td>
-          <td class=""text-right font-mono"">{baseCalculoStr}</td>
-          <td class=""text-right font-mono font-bold"" style=""color: #1e40af;"">{FormatUnitRate(p.UnitValue)}</td>
-          <td class=""text-right font-mono font-bold"" style=""color: #15803d;"">R$ {p.TotalValue.ToString("N2", PtBr)}</td>
-        </tr>");
-        }
-      }
-
-      sb.Append($@"
-      </tbody>
-    </table>
-  </div>");
+      sb.Append(@"<div class=""empty-note"">Nenhuma diária de armazenagem ou seguro apurada neste ciclo.</div>");
     }
-
-    // SEÇÃO 2: CRONOLOGIA GERAL DE SERVIÇOS
-    sb.Append($@"
-  <div class=""section-title"" style=""margin-top: 24px;"">2. Extrato Analítico Geral dos Serviços Prestados (Cronológico)</div>
+    else
+    {
+      sb.Append(@"
   <table class=""data-table"">
     <thead>
       <tr>
-        <th style=""text-align: center; width: 75px;"">Data Ref</th>
-        <th style=""text-align: left; width: 95px;"">Documento</th>
-        <th style=""text-align: left; width: 140px;"">Serviço / Operação</th>
-        <th style=""text-align: left;"">Embalagens & Tarifas</th>
-        <th class=""text-right"" style=""width: 55px;"">Volumes</th>
-        <th class=""text-right"" style=""width: 85px;"">Base Cálculo R$</th>
-        <th class=""text-right"" style=""width: 90px;"">Tarifa Unitária</th>
+        <th style=""text-align: left; width: 70px;"">NF-e</th>
+        <th style=""text-align: left; width: 135px;"">Serviço</th>
+        <th style=""text-align: center; width: 105px;"">Período Apurado</th>
+        <th class=""text-center"" style=""width: 45px;"">Dias</th>
+        <th style=""text-align: left;"">Embalagens (Dia)</th>
+        <th class=""text-right"" style=""width: 75px;"">Total Diárias</th>
+        <th class=""text-right"" style=""width: 90px;"">Tarifa Unit.</th>
         <th class=""text-right"" style=""width: 85px;"">Valor Cobrado</th>
       </tr>
     </thead>
     <tbody>");
 
-    foreach (var item in cycle.Items.OrderBy(i => i.ChargeDate).ThenBy(i => i.DocumentNumber).ThenBy(i => i.Description))
-    {
-      var docLabel = !string.IsNullOrWhiteSpace(item.DocumentNumber) && !item.DocumentNumber.Contains('/')
-          ? item.DocumentNumber
-          : (item.DocumentType ?? "Consolidado");
-
-      bool isAdValorem = (item.Description ?? "").Contains("Ad-Valorem", StringComparison.OrdinalIgnoreCase) ||
-                         (item.BillingService?.Name ?? "").Contains("Ad-Valorem", StringComparison.OrdinalIgnoreCase);
-
-      var packs = ParseAndAggregateRows(item.StatementDataJson, item.QuantityTotal, item.ServiceTotal, isAdValorem);
-
-      foreach (var p in packs)
+      foreach (var row in condensedDailies)
       {
-        string baseCalculoStr = isAdValorem && p.BaseCalculation > 0 ? $"R$ {p.BaseCalculation.ToString("N2", PtBr)}" : "-";
+        string badgeClass = row.IsAdValorem ? "badge-advalorem" : "badge-storage";
+        string periodStr = row.StartDate.Date == row.EndDate.Date
+            ? $"{row.StartDate:dd/MM/yyyy}"
+            : $"{row.StartDate:dd/MM} a {row.EndDate:dd/MM/yyyy}";
 
         sb.Append($@"
+      <tr>
+        <td class=""font-mono font-bold"" style=""color: #1e3a8a;"">{row.NfeNumber}</td>
+        <td><span class=""badge-tag {badgeClass}"">{row.ServiceName}</span></td>
+        <td class=""text-center font-mono"" style=""color: #475569;"">{periodStr}</td>
+        <td class=""text-center font-mono font-bold"">{row.DaysCount}</td>
+        <td class=""font-mono"" style=""color: #334155;"">{row.PackagingSummary}</td>
+        <td class=""text-right font-mono font-bold"">{row.TotalDailies.ToString("N0", PtBr)}</td>
+        <td class=""text-right font-mono"" style=""color: #1e40af;"">{FormatUnitRate(row.UnitRate)}</td>
+        <td class=""text-right font-mono font-bold"" style=""color: #15803d;"">R$ {row.TotalAmount.ToString("N2", PtBr)}</td>
+      </tr>");
+      }
+
+      sb.Append($@"
+    </tbody>
+    <tfoot>
+      <tr class=""tfoot-row"">
+        <td colspan=""5"">SUBTOTAL DIÁRIAS ({condensedDailies.Count} período(s) consolidado(s))</td>
+        <td class=""text-right font-mono"">{condensedDailies.Sum(r => r.TotalDailies).ToString("N0", PtBr)}</td>
+        <td></td>
+        <td class=""text-right font-mono"" style=""color: #6b21a8;"">R$ {dailyTotal.ToString("N2", PtBr)}</td>
+      </tr>
+    </tfoot>
+  </table>");
+    }
+
+    // SEÇÃO 2: EVENTOS OPERACIONAIS (ENTRADAS, SAÍDAS E MOVIMENTAÇÃO)
+    sb.Append(@"
+  <div class=""section-title"" style=""margin-top: 20px;"">2. Eventos Operacionais (Entradas, Saídas &amp; Movimentação)</div>");
+
+    if (operationalItems.Count == 0)
+    {
+      sb.Append(@"<div class=""empty-note"">Nenhum evento operacional registrado neste ciclo.</div>");
+    }
+    else
+    {
+      sb.Append(@"
+  <table class=""data-table"">
+    <thead>
+      <tr>
+        <th style=""text-align: center; width: 75px;"">Data Ref</th>
+        <th style=""text-align: left; width: 95px;"">Documento</th>
+        <th style=""text-align: left; width: 155px;"">Serviço / Operação</th>
+        <th style=""text-align: left;"">Embalagens &amp; Detalhe</th>
+        <th class=""text-right"" style=""width: 60px;"">Volumes</th>
+        <th class=""text-right"" style=""width: 90px;"">Tarifa Unit.</th>
+        <th class=""text-right"" style=""width: 85px;"">Valor Cobrado</th>
+      </tr>
+    </thead>
+    <tbody>");
+
+      foreach (var item in operationalItems.OrderBy(i => i.ChargeDate).ThenBy(i => i.DocumentNumber).ThenBy(i => i.Description))
+      {
+        var docLabel = !string.IsNullOrWhiteSpace(item.DocumentNumber)
+            ? item.DocumentNumber
+            : (item.DocumentType ?? "Operacional");
+
+        var packs = ParseAndAggregateRows(item.StatementDataJson, item.QuantityTotal, item.ServiceTotal, isAdValorem: false);
+
+        foreach (var p in packs)
+        {
+          sb.Append($@"
       <tr>
         <td class=""text-center font-mono"" style=""color: #475569;"">{item.ChargeDate:dd/MM/yyyy}</td>
         <td class=""font-mono font-bold"" style=""color: #334155;"">{docLabel}</td>
         <td style=""font-size: 9.5px;"">{item.Description ?? item.BillingService?.Name ?? "-"}</td>
-        <td class=""font-bold font-mono"">{p.VolumeCount:N0} {p.PackagingCode} <span style=""font-size: 9px; font-weight: normal; color: #64748b;"">({p.Description})</span></td>
-        <td class=""text-right font-mono"">{p.VolumeCount:N0}</td>
-        <td class=""text-right font-mono"">{baseCalculoStr}</td>
-        <td class=""text-right font-mono font-bold"" style=""color: #1e40af;"">{FormatUnitRate(p.UnitValue)}</td>
+        <td class=""font-mono"">{p.VolumeCount.ToString("N0", PtBr)} {p.PackagingCode} <span style=""font-size: 8.5px; color: #64748b;"">({p.Description})</span></td>
+        <td class=""text-right font-mono font-bold"">{p.VolumeCount.ToString("N0", PtBr)}</td>
+        <td class=""text-right font-mono"" style=""color: #1e40af;"">{FormatUnitRate(p.UnitValue)}</td>
         <td class=""text-right font-mono font-bold"" style=""color: #15803d;"">R$ {p.TotalValue.ToString("N2", PtBr)}</td>
       </tr>");
+        }
       }
-    }
 
-    sb.Append($@"
+      sb.Append($@"
     </tbody>
     <tfoot>
       <tr class=""tfoot-row"">
-        <td colspan=""7"">TOTAL FATURADO NO CICLO</td>
-        <td class=""text-right font-mono font-bold"" style=""color: #15803d; font-size: 11px;"">R$ {cycle.TotalAmount.ToString("N2", PtBr)}</td>
+        <td colspan=""6"">SUBTOTAL EVENTOS OPERACIONAIS ({operationalItems.Count} evento(s))</td>
+        <td class=""text-right font-mono"" style=""color: #1e40af;"">R$ {eventsTotal.ToString("N2", PtBr)}</td>
       </tr>
     </tfoot>
-  </table>
+  </table>");
+    }
+
+    // SEÇÃO 3: LANÇAMENTOS AVULSOS / MANUAIS (exibida apenas quando houver)
+    if (manualItems.Count > 0)
+    {
+      sb.Append(@"
+  <div class=""section-title"" style=""margin-top: 20px;"">3. Lançamentos Avulsos / Extras</div>
+  <table class=""data-table"">
+    <thead>
+      <tr>
+        <th style=""text-align: center; width: 75px;"">Data Ref</th>
+        <th style=""text-align: left; width: 140px;"">Serviço</th>
+        <th style=""text-align: left;"">Descrição / Observação</th>
+        <th class=""text-right"" style=""width: 65px;"">Qtd</th>
+        <th class=""text-right"" style=""width: 85px;"">Valor Cobrado</th>
+      </tr>
+    </thead>
+    <tbody>");
+
+      foreach (var item in manualItems.OrderBy(i => i.ChargeDate))
+      {
+        var notes = !string.IsNullOrWhiteSpace(item.ManualNotes)
+            ? $"{item.Description} — {item.ManualNotes}"
+            : item.Description;
+
+        sb.Append($@"
+      <tr>
+        <td class=""text-center font-mono"" style=""color: #475569;"">{item.ChargeDate:dd/MM/yyyy}</td>
+        <td><span class=""badge-tag badge-manual"">{item.BillingService?.Name ?? "Avulso"}</span></td>
+        <td>{notes}</td>
+        <td class=""text-right font-mono"">{item.QuantityTotal.ToString("N2", PtBr)}</td>
+        <td class=""text-right font-mono font-bold"" style=""color: #15803d;"">R$ {item.ServiceTotal.ToString("N2", PtBr)}</td>
+      </tr>");
+      }
+
+      sb.Append($@"
+    </tbody>
+    <tfoot>
+      <tr class=""tfoot-row"">
+        <td colspan=""4"">SUBTOTAL LANÇAMENTOS AVULSOS</td>
+        <td class=""text-right font-mono"" style=""color: #b45309;"">R$ {manualTotal.ToString("N2", PtBr)}</td>
+      </tr>
+    </tfoot>
+  </table>");
+    }
+
+    // TOTAL GERAL
+    sb.Append($@"
+  <div class=""grand-total-box"">
+    <span style=""font-size: 11px; font-weight: 800; letter-spacing: 0.4px;"">TOTAL FATURADO NO CICLO ({cycle.ReferenceMonth})</span>
+    <span class=""font-mono"" style=""font-size: 15px; font-weight: 800; color: #4ade80;"">R$ {cycle.TotalAmount.ToString("N2", PtBr)}</span>
+  </div>
 
   <!-- RODAPÉ -->
   <div class=""footer-bar"">
@@ -530,6 +577,126 @@ public static class BillingCycleHtmlGenerator
 </html>");
 
     return sb.ToString();
+  }
+
+  public static bool IsManualItem(BillingItem item)
+  {
+    return item.DocumentType?.Equals("Manual", StringComparison.OrdinalIgnoreCase) == true ||
+           (!item.DocumentId.HasValue && string.IsNullOrWhiteSpace(item.StatementDataJson) && item.DocumentType != "Diária de Estoque");
+  }
+
+  public static bool IsDailyItem(BillingItem item)
+  {
+    if (IsManualItem(item)) return false;
+    if (item.BillingService?.Type == BillingServiceType.Automatic_Daily) return true;
+
+    var desc = (item.Description ?? "").ToLowerInvariant();
+    return desc.Contains("armazenagem") ||
+           desc.Contains("ad valorem") ||
+           desc.Contains("ad-valorem") ||
+           desc.Contains("seguro") ||
+           item.DocumentType == "Diária de Estoque";
+  }
+
+  public static bool IsAdValoremItem(BillingItem item)
+  {
+    var text = $"{item.Description} {item.BillingService?.Name}".ToLowerInvariant();
+    return text.Contains("ad valorem") || text.Contains("ad-valorem") || text.Contains("seguro");
+  }
+
+  /// <summary>
+  /// Agrupa diárias por NF-e + Serviço e quebra em faixas contíguas sempre que o saldo de volumes mudar.
+  /// A coluna PackagingSummary exibe o saldo diário daquele período (ex: "3 PLT"), e TotalDailies o acumulado (ex: 12).
+  /// </summary>
+  public static List<CondensedDailyRowDto> BuildCondensedDailyRows(IEnumerable<BillingItem> dailyItems)
+  {
+    var result = new List<CondensedDailyRowDto>();
+
+    var groups = dailyItems
+        .GroupBy(i => new
+        {
+          Nfe = !string.IsNullOrWhiteSpace(i.DocumentNumber) ? i.DocumentNumber.Trim() : "Consolidado",
+          ServiceId = i.BillingServiceId,
+          ServiceName = i.BillingService?.Name ?? i.Description ?? "Diária"
+        })
+        .OrderBy(g => g.Key.Nfe, StringComparer.OrdinalIgnoreCase)
+        .ThenBy(g => g.Key.ServiceName, StringComparer.OrdinalIgnoreCase);
+
+    foreach (var g in groups)
+    {
+      var ordered = g.OrderBy(x => x.ChargeDate.Date).ToList();
+      var isAdValorem = ordered.Any(IsAdValoremItem);
+      var ranges = new List<CondensedDailyRowDto>();
+
+      foreach (var item in ordered)
+      {
+        var packs = ParseAndAggregateRows(item.StatementDataJson, item.QuantityTotal, item.ServiceTotal, isAdValorem);
+        var dailyVolume = item.QuantityTotal;
+        var dailyAmount = item.ServiceTotal;
+
+        var packSignature = string.Join("|", packs
+            .OrderBy(p => p.PackagingCode, StringComparer.OrdinalIgnoreCase)
+            .Select(p => $"{p.PackagingCode}:{p.VolumeCount.ToString(CultureInfo.InvariantCulture)}"));
+
+        var dailyPackagingSummary = packs.Count > 0
+            ? string.Join(", ", packs.Select(p => $"{p.VolumeCount.ToString("N0", PtBr)} {p.PackagingCode}"))
+            : $"{dailyVolume.ToString("N0", PtBr)} VOL";
+
+        var unitRate = packs.FirstOrDefault(p => p.UnitValue > 0)?.UnitValue ?? 0m;
+        if (unitRate == 0 && dailyVolume > 0)
+        {
+          unitRate = dailyAmount / dailyVolume;
+        }
+
+        var last = ranges.LastOrDefault();
+        var canMerge = last != null &&
+                       (item.ChargeDate.Date - last.EndDate.Date).Days == 1 &&
+                       last.DailyVolume == dailyVolume &&
+                       Math.Abs(last.DailyAmount - dailyAmount) < 0.0001m &&
+                       last.PackSignature == packSignature;
+
+        if (canMerge && last != null)
+        {
+          last.EndDate = item.ChargeDate;
+          last.DaysCount += 1;
+          last.TotalDailies += dailyVolume;
+          last.TotalAmount += dailyAmount;
+        }
+        else
+        {
+          ranges.Add(new CondensedDailyRowDto
+          {
+            NfeNumber = g.Key.Nfe,
+            ServiceName = g.Key.ServiceName,
+            IsAdValorem = isAdValorem,
+            StartDate = item.ChargeDate,
+            EndDate = item.ChargeDate,
+            DaysCount = 1,
+            DailyVolume = dailyVolume,
+            DailyAmount = dailyAmount,
+            TotalDailies = dailyVolume,
+            UnitRate = unitRate,
+            TotalAmount = dailyAmount,
+            PackagingSummary = dailyPackagingSummary,
+            PackSignature = packSignature
+          });
+        }
+      }
+
+      result.AddRange(ranges);
+    }
+
+    return result;
+  }
+
+  private static string FormatCycleBoundaryDate(DateTime dt)
+  {
+    if (dt.TimeOfDay == TimeSpan.Zero || dt.TimeOfDay >= new TimeSpan(23, 59, 0))
+      return dt.ToString("dd/MM/yyyy");
+
+    var tz = GetBrasiliaTimeZone();
+    var local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(dt, DateTimeKind.Utc), tz);
+    return local.ToString("dd/MM/yyyy");
   }
 
   private static string FormatCnpj(string? cnpj)
@@ -570,7 +737,6 @@ public static class BillingCycleHtmlGenerator
     {
       using var doc = JsonDocument.Parse(statementJson);
       var root = doc.RootElement;
-      var list = new List<DetailedStatementRowDto>();
 
       if (root.ValueKind == JsonValueKind.Array)
       {
@@ -647,51 +813,21 @@ public static class BillingCycleHtmlGenerator
     return TimeZoneInfo.CreateCustomTimeZone("Brasilia", TimeSpan.FromHours(-3), "Brasilia", "Brasilia");
   }
 
-  private static List<NfeGroupDetailedDto> GroupItemsByNfeDetailed(BillingCycle cycle)
+  public class CondensedDailyRowDto
   {
-    var map = new Dictionary<string, NfeGroupDetailedDto>();
-
-    foreach (var item in cycle.Items)
-    {
-      var isManual = item.DocumentType?.Equals("Manual", StringComparison.OrdinalIgnoreCase) == true;
-      if (isManual) continue;
-
-      var nfeKey = !string.IsNullOrWhiteSpace(item.DocumentNumber) && !item.DocumentNumber.Contains('/')
-          ? item.DocumentNumber
-          : "Geral";
-
-      if (!map.TryGetValue(nfeKey, out var group))
-      {
-        group = new NfeGroupDetailedDto
-        {
-          NfeNumber = nfeKey,
-          EntryDate = item.ChargeDate
-        };
-        map[nfeKey] = group;
-      }
-
-      group.TotalAmount += item.ServiceTotal;
-
-      bool isAdValorem = (item.Description ?? "").Contains("Ad-Valorem", StringComparison.OrdinalIgnoreCase) ||
-                         (item.BillingService?.Name ?? "").Contains("Ad-Valorem", StringComparison.OrdinalIgnoreCase);
-
-      string typeLabel = item.DocumentType == "NF-e Entrada"
-          ? "Recebimento (Handling In)"
-          : (isAdValorem ? "Seguro / Ad-Valorem" : (item.DocumentType == "Diária de Estoque" ? "Armazenagem Diária" : item.BillingService?.Name ?? "Operacional"));
-
-      var packs = ParseAndAggregateRows(item.StatementDataJson, item.QuantityTotal, item.ServiceTotal, isAdValorem);
-
-      group.Occurrences.Add(new NfeOccurrenceDetailedDto
-      {
-        Date = item.ChargeDate,
-        Type = typeLabel,
-        Description = item.Description ?? item.BillingService?.Name ?? "-",
-        DetailedPacks = packs,
-        TotalAmount = item.ServiceTotal
-      });
-    }
-
-    return map.Values.OrderBy(v => v.EntryDate).ToList();
+    public string NfeNumber { get; set; } = "";
+    public string ServiceName { get; set; } = "";
+    public bool IsAdValorem { get; set; }
+    public DateTime StartDate { get; set; }
+    public DateTime EndDate { get; set; }
+    public int DaysCount { get; set; }
+    public decimal DailyVolume { get; set; }
+    public decimal DailyAmount { get; set; }
+    public decimal TotalDailies { get; set; }
+    public decimal UnitRate { get; set; }
+    public decimal TotalAmount { get; set; }
+    public string PackagingSummary { get; set; } = "";
+    internal string PackSignature { get; set; } = "";
   }
 
   public class DetailedStatementRowDto
@@ -702,22 +838,5 @@ public static class BillingCycleHtmlGenerator
     public decimal BaseCalculation { get; set; }
     public decimal UnitValue { get; set; }
     public decimal TotalValue { get; set; }
-  }
-
-  private class NfeGroupDetailedDto
-  {
-    public string NfeNumber { get; set; } = "";
-    public DateTime EntryDate { get; set; }
-    public decimal TotalAmount { get; set; }
-    public List<NfeOccurrenceDetailedDto> Occurrences { get; set; } = new();
-  }
-
-  private class NfeOccurrenceDetailedDto
-  {
-    public DateTime Date { get; set; }
-    public string Type { get; set; } = "";
-    public string Description { get; set; } = "";
-    public List<DetailedStatementRowDto> DetailedPacks { get; set; } = new();
-    public decimal TotalAmount { get; set; }
   }
 }

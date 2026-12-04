@@ -3,12 +3,13 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { ChevronDown, ChevronRight, Package, Calendar, Clock } from 'lucide-react';
+import { ChevronDown, ChevronRight, Package, CalendarRange, Layers } from 'lucide-react';
 import {
     formatDatePtBr,
     formatCurrency,
     formatUnitRate,
-    formatNumber
+    formatNumber,
+    consolidateDailyItems
 } from './billingUtils';
 
 export default function VisaoPorNfeTab({
@@ -16,11 +17,11 @@ export default function VisaoPorNfeTab({
     expandedNfeKeys,
     toggleNfeExpand
 }) {
-    const [expandedDates, setExpandedDates] = useState([]);
+    const [expandedDailyKeys, setExpandedDailyKeys] = useState([]);
 
-    const toggleDateExpand = (dateKey) => {
-        setExpandedDates(prev =>
-            prev.includes(dateKey) ? prev.filter(k => k !== dateKey) : [...prev, dateKey]
+    const toggleDailyExpand = (key) => {
+        setExpandedDailyKeys(prev =>
+            prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]
         );
     };
 
@@ -28,25 +29,41 @@ export default function VisaoPorNfeTab({
         if (!nfes || nfes.length === 0) return [];
 
         return nfes.map(nfeGroup => {
-            const map = {};
-            (nfeGroup.occurrences || []).forEach(occ => {
-                const dateStr = formatDatePtBr(occ.date);
-                if (!map[dateStr]) {
-                    map[dateStr] = {
-                        rawDate: occ.date,
-                        formattedDate: dateStr,
-                        totalAmount: 0,
-                        totalVolume: 0,
-                        items: []
-                    };
-                }
-                map[dateStr].totalAmount += Number(occ.amount || 0);
-                map[dateStr].totalVolume += Number(occ.volume || 0);
-                map[dateStr].items.push(occ);
-            });
+            const normalizedItems = (nfeGroup.occurrences || []).map(occ => ({
+                ...occ,
+                chargeDate: occ.date,
+                quantityTotal: occ.volume,
+                serviceTotal: occ.amount,
+                serviceName: occ.type,
+                billingServiceId: occ.type,
+                documentNumber: nfeGroup.nfeNumber
+            }));
 
-            const occurrencesByDate = Object.values(map).sort((a, b) => new Date(a.rawDate) - new Date(b.rawDate));
-            return { ...nfeGroup, occurrencesByDate };
+            const { consolidatedDailies, otherItems } = consolidateDailyItems(normalizedItems);
+
+            // Achata cada faixa de saldo em um registro próprio na tabela
+            const dailyRangeRows = consolidatedDailies.flatMap(daily =>
+                (daily.ranges || []).map((range, idx) => ({
+                    rowKey: `${nfeGroup.nfeNumber}_${daily.id}_${idx}`,
+                    serviceName: daily.serviceName,
+                    isAdValorem: daily.isAdValorem,
+                    startDate: range.startDate,
+                    endDate: range.endDate,
+                    daysCount: range.daysCount,
+                    dailyVolume: range.dailyVolume,
+                    totalDailies: range.totalDailies,
+                    unitRate: range.unitRate,
+                    totalAmount: range.totalAmount,
+                    packagingLabel: range.packagingLabel,
+                    items: range.items || []
+                }))
+            );
+
+            return {
+                ...nfeGroup,
+                dailyRangeRows,
+                operationalEvents: otherItems
+            };
         });
     }, [nfes]);
 
@@ -62,7 +79,7 @@ export default function VisaoPorNfeTab({
         <div className="space-y-4">
             {enrichedNfes.map(nfeGroup => {
                 const isExpandedNfe = expandedNfeKeys.includes(nfeGroup.nfeNumber);
-                const { occurrencesByDate } = nfeGroup;
+                const { dailyRangeRows, operationalEvents } = nfeGroup;
 
                 return (
                     <Card key={nfeGroup.nfeNumber} className="border-slate-200/80 bg-white shadow-2xs overflow-hidden transition-all">
@@ -87,17 +104,19 @@ export default function VisaoPorNfeTab({
                                 <div>
                                     <div className="flex items-center gap-2 flex-wrap">
                                         <h3 className="font-bold text-sm text-slate-900 font-mono">
-                                            {nfeGroup.nfeNumber}
+                                            NF {nfeGroup.nfeNumber}
                                         </h3>
                                         <Badge variant="outline" className="text-[10px] bg-white font-mono">
                                             Entrada: {formatDatePtBr(nfeGroup.entryDate)}
                                         </Badge>
-                                        <Badge variant="outline" className="text-[10px] bg-blue-50 text-blue-700 border-blue-200 font-mono">
-                                            {occurrencesByDate.length} dia{occurrencesByDate.length !== 1 ? 's' : ''} apurado{occurrencesByDate.length !== 1 ? 's' : ''} ({nfeGroup.occurrences.length} lançamento{nfeGroup.occurrences.length !== 1 ? 's' : ''})
-                                        </Badge>
+                                        {operationalEvents.length > 0 && (
+                                            <Badge variant="outline" className="text-[10px] bg-blue-50 text-blue-700 border-blue-200 font-mono">
+                                                {operationalEvents.length} evento{operationalEvents.length !== 1 ? 's' : ''} operacional{operationalEvents.length !== 1 ? 'is' : ''}
+                                            </Badge>
+                                        )}
                                     </div>
                                     <p className="text-[11px] text-slate-500 mt-0.5">
-                                        Custódia e faturamento acumulado desta Nota Fiscal no ciclo
+                                        Custódia consolidada e eventos operacionais desta Nota Fiscal no ciclo
                                     </p>
                                 </div>
                             </div>
@@ -111,132 +130,161 @@ export default function VisaoPorNfeTab({
                             </div>
                         </div>
 
-                        {/* DETALHAMENTO: CRONOLOGIA AGRUPADA POR DATA */}
+                        {/* CONTEÚDO EXPANDIDO DA NF-E */}
                         {isExpandedNfe && (
-                            <CardContent className="p-4 bg-white space-y-3">
-                                <div className="flex items-center justify-between text-xs text-slate-600 font-medium pb-1 border-b border-slate-100">
-                                    <span className="flex items-center gap-1.5 font-bold uppercase text-slate-700 text-[11px]">
-                                        <Clock size={14} className="text-blue-600" /> Cronologia Diária de Faturamento da NF-e
-                                    </span>
-                                    <span className="text-[10px] text-slate-400 font-mono">
-                                        Clique no dia para expandir os serviços apurados
-                                    </span>
-                                </div>
+                            <CardContent className="p-4 bg-white space-y-4">
+                                {/* 1. DIÁRIAS CONSOLIDADAS POR PERÍODO / SALDO */}
+                                {dailyRangeRows.length > 0 && (
+                                    <div className="space-y-2">
+                                        <div className="flex items-center justify-between text-xs text-slate-600 font-medium pb-1 border-b border-slate-100">
+                                            <span className="flex items-center gap-1.5 font-bold uppercase text-slate-700 text-[11px]">
+                                                <CalendarRange size={14} className="text-purple-600" /> Diárias Consolidadas (Armazenagem &amp; Ad Valorem)
+                                            </span>
+                                            <span className="text-[10px] text-slate-400 font-mono">
+                                                Clique na linha para ver o saldo diário de embalagens
+                                            </span>
+                                        </div>
 
-                                <div className="space-y-2">
-                                    {occurrencesByDate.map(dayGroup => {
-                                        const dateKey = `${nfeGroup.nfeNumber}_${dayGroup.formattedDate}`;
-                                        const isDateExpanded = expandedDates.includes(dateKey);
+                                        <div className="border border-slate-200/80 rounded-xl overflow-hidden">
+                                            <Table>
+                                                <TableHeader className="bg-slate-50/80">
+                                                    <TableRow>
+                                                        <TableHead className="w-8"></TableHead>
+                                                        <TableHead className="text-[11px]">Serviço</TableHead>
+                                                        <TableHead className="text-[11px] w-44">Período Apurado</TableHead>
+                                                        <TableHead className="text-center text-[11px] w-16">Dias</TableHead>
+                                                        <TableHead className="text-right text-[11px] w-28">Total Diárias</TableHead>
+                                                        <TableHead className="text-right text-[11px] w-28">Tarifa Unit.</TableHead>
+                                                        <TableHead className="text-right text-[11px] w-32">Valor R$</TableHead>
+                                                    </TableRow>
+                                                </TableHeader>
+                                                <TableBody>
+                                                    {dailyRangeRows.map(row => {
+                                                        const isRowExpanded = expandedDailyKeys.includes(row.rowKey);
+                                                        const startStr = formatDatePtBr(row.startDate);
+                                                        const endStr = formatDatePtBr(row.endDate);
+                                                        const periodLabel = startStr === endStr ? startStr : `${startStr} a ${endStr}`;
 
-                                        return (
-                                            <div
-                                                key={dateKey}
-                                                className="border border-slate-200/90 rounded-xl overflow-hidden transition-all bg-white shadow-2xs"
-                                            >
-                                                {/* BARRA DO DIA */}
-                                                <div
-                                                    onClick={() => toggleDateExpand(dateKey)}
-                                                    className="p-3 bg-slate-50/80 hover:bg-slate-100/70 transition-colors flex items-center justify-between cursor-pointer border-b border-slate-200/60"
-                                                >
-                                                    <div className="flex items-center gap-2.5">
-                                                        <Button
-                                                            variant="ghost"
-                                                            size="sm"
-                                                            className="h-6 w-6 p-0 text-slate-400 hover:text-slate-800 shrink-0"
-                                                        >
-                                                            {isDateExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                                                        </Button>
-
-                                                        <div className="p-1.5 rounded-lg bg-white border border-slate-200 text-blue-600 shrink-0">
-                                                            <Calendar size={13} />
-                                                        </div>
-
-                                                        <div className="flex items-center gap-2">
-                                                            <span className="font-mono font-bold text-xs text-slate-900">
-                                                                {dayGroup.formattedDate}
-                                                            </span>
-                                                            <Badge variant="outline" className="text-[10px] bg-white font-mono text-slate-600">
-                                                                {dayGroup.items.length} serviço{dayGroup.items.length !== 1 ? 's' : ''}
-                                                            </Badge>
-                                                        </div>
-                                                    </div>
-
-                                                    <div className="text-right">
-                                                        <span className="text-[10px] text-slate-400 block uppercase font-mono">Subtotal do Dia</span>
-                                                        <span className="font-mono font-bold text-xs text-emerald-700">
-                                                            {formatCurrency(dayGroup.totalAmount)}
-                                                        </span>
-                                                    </div>
-                                                </div>
-
-                                                {/* TABELA DE SERVIÇOS DO DIA */}
-                                                {isDateExpanded && (
-                                                    <div className="p-0 bg-white animate-in fade-in duration-150">
-                                                        <Table>
-                                                            <TableHeader className="bg-slate-50/60">
-                                                                <TableRow>
-                                                                    <TableHead className="text-[11px] w-48">Serviço / Categoria</TableHead>
-                                                                    <TableHead className="text-[11px]">Descrição da Operação</TableHead>
-                                                                    <TableHead className="text-[11px]">Composição & Tarifas</TableHead>
-                                                                    <TableHead className="text-right text-[11px] w-32">Valor R$</TableHead>
+                                                        return (
+                                                            <React.Fragment key={row.rowKey}>
+                                                                <TableRow
+                                                                    onClick={() => toggleDailyExpand(row.rowKey)}
+                                                                    className="hover:bg-slate-50/70 text-xs font-mono cursor-pointer"
+                                                                >
+                                                                    <TableCell>
+                                                                        <Button
+                                                                            variant="ghost"
+                                                                            size="sm"
+                                                                            className="h-6 w-6 p-0 text-slate-400 hover:text-slate-800"
+                                                                        >
+                                                                            {isRowExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                                                                        </Button>
+                                                                    </TableCell>
+                                                                    <TableCell>
+                                                                        <Badge className={`text-[10px] font-semibold border ${row.isAdValorem ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-purple-50 text-purple-800 border-purple-200'}`}>
+                                                                            {row.serviceName}
+                                                                        </Badge>
+                                                                    </TableCell>
+                                                                    <TableCell className="text-slate-600">{periodLabel}</TableCell>
+                                                                    <TableCell className="text-center font-bold text-slate-800">{row.daysCount}</TableCell>
+                                                                    <TableCell className="text-right font-bold text-slate-900">
+                                                                        {formatNumber(row.totalDailies)}
+                                                                    </TableCell>
+                                                                    <TableCell className="text-right text-blue-700">
+                                                                        {formatUnitRate(row.unitRate)}
+                                                                    </TableCell>
+                                                                    <TableCell className="text-right font-bold text-emerald-700">
+                                                                        {formatCurrency(row.totalAmount)}
+                                                                    </TableCell>
                                                                 </TableRow>
-                                                            </TableHeader>
-                                                            <TableBody>
-                                                                {dayGroup.items.map((occ, oIdx) => {
-                                                                    const isAdValorem = occ.type.toLowerCase().includes('ad-valorem') || occ.type.toLowerCase().includes('seguro');
 
-                                                                    return (
-                                                                        <TableRow key={oIdx} className="hover:bg-slate-50/60 text-xs font-mono">
-                                                                            <TableCell>
-                                                                                <Badge className={`text-[10px] font-semibold border ${occ.type.includes('Recebimento') ? 'bg-blue-50 text-blue-800 border-blue-200' : (occ.type.includes('Armazenagem') ? 'bg-purple-50 text-purple-800 border-purple-200' : 'bg-emerald-50 text-emerald-800 border-emerald-200')}`}>
-                                                                                    {occ.type}
-                                                                                </Badge>
-                                                                            </TableCell>
-                                                                            <TableCell className="text-slate-700 font-sans font-medium">
-                                                                                {occ.description}
-                                                                            </TableCell>
-                                                                            <TableCell>
-                                                                                <div className="flex gap-1.5 flex-wrap items-center">
-                                                                                    {occ.detailedPacks.map((p, pIdx) => (
-                                                                                        <Badge key={pIdx} variant="outline" className="text-[9px] bg-slate-50 text-slate-700 border-slate-300">
-                                                                                            <strong>{formatNumber(p.volumeCount)}</strong>&nbsp;{p.packagingCode}
-                                                                                            {isAdValorem ? (
-                                                                                                p.baseCalculation > 0 && (
-                                                                                                    <span className="text-slate-600 font-semibold ml-1">
-                                                                                                        (Base: {formatCurrency(p.baseCalculation)})
-                                                                                                    </span>
-                                                                                                )
-                                                                                            ) : (
-                                                                                                p.unitValue > 0 && (
-                                                                                                    <span className="text-emerald-700 ml-1">
-                                                                                                        ({formatUnitRate(p.unitValue)})
-                                                                                                    </span>
-                                                                                                )
-                                                                                            )}
-                                                                                        </Badge>
-                                                                                    ))}
-
-                                                                                    {isAdValorem && occ.detailedPacks[0]?.unitValue > 0 && (
-                                                                                        <Badge variant="outline" className="text-[9px] bg-emerald-50 text-emerald-800 border-emerald-200 font-mono">
-                                                                                            Alíquota: {formatUnitRate(occ.detailedPacks[0].unitValue)}
-                                                                                        </Badge>
-                                                                                    )}
+                                                                {isRowExpanded && (
+                                                                    <TableRow className="bg-slate-50/70">
+                                                                        <TableCell colSpan={7} className="p-3">
+                                                                            <div className="bg-white border border-slate-200 rounded-lg p-3 flex flex-wrap items-center justify-between gap-3 text-xs font-mono">
+                                                                                <div className="flex items-center gap-2">
+                                                                                    <span className="font-sans font-semibold text-slate-500">Saldo Diário no Período:</span>
+                                                                                    <Badge variant="outline" className="bg-slate-50 text-slate-800 border-slate-300 font-bold">
+                                                                                        {row.packagingLabel}
+                                                                                    </Badge>
                                                                                 </div>
-                                                                            </TableCell>
-                                                                            <TableCell className="text-right font-bold text-emerald-700">
-                                                                                {formatCurrency(occ.amount)}
-                                                                            </TableCell>
-                                                                        </TableRow>
-                                                                    );
-                                                                })}
-                                                            </TableBody>
-                                                        </Table>
-                                                    </div>
-                                                )}
-                                            </div>
-                                        );
-                                    })}
-                                </div>
+                                                                                <div className="text-slate-600">
+                                                                                    {row.daysCount} dia{row.daysCount !== 1 ? 's' : ''} &times; {formatNumber(row.dailyVolume)} vol/dia = <strong className="text-slate-900">{formatNumber(row.totalDailies)} diárias</strong>
+                                                                                </div>
+                                                                            </div>
+                                                                        </TableCell>
+                                                                    </TableRow>
+                                                                )}
+                                                            </React.Fragment>
+                                                        );
+                                                    })}
+                                                </TableBody>
+                                            </Table>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* 2. EVENTOS OPERACIONAIS (ENTRADAS, SAÍDAS E MOVIMENTAÇÃO) */}
+                                {operationalEvents.length > 0 && (
+                                    <div className="space-y-2">
+                                        <div className="flex items-center justify-between text-xs text-slate-600 font-medium pb-1 border-b border-slate-100">
+                                            <span className="flex items-center gap-1.5 font-bold uppercase text-slate-700 text-[11px]">
+                                                <Layers size={14} className="text-blue-600" /> Eventos Operacionais (Entradas, Saídas &amp; Movimentação)
+                                            </span>
+                                            <span className="text-[10px] text-slate-400 font-mono">
+                                                {operationalEvents.length} evento{operationalEvents.length !== 1 ? 's' : ''}
+                                            </span>
+                                        </div>
+
+                                        <div className="border border-slate-200/80 rounded-xl overflow-hidden">
+                                            <Table>
+                                                <TableHeader className="bg-slate-50/80">
+                                                    <TableRow>
+                                                        <TableHead className="text-[11px] w-28">Data Ref</TableHead>
+                                                        <TableHead className="text-[11px] w-48">Serviço / Categoria</TableHead>
+                                                        <TableHead className="text-[11px]">Descrição da Operação</TableHead>
+                                                        <TableHead className="text-[11px]">Composição &amp; Tarifas</TableHead>
+                                                        <TableHead className="text-right text-[11px] w-32">Valor R$</TableHead>
+                                                    </TableRow>
+                                                </TableHeader>
+                                                <TableBody>
+                                                    {operationalEvents.map((occ, oIdx) => (
+                                                        <TableRow key={occ.id || oIdx} className="hover:bg-slate-50/60 text-xs font-mono">
+                                                            <TableCell className="text-slate-600">
+                                                                {formatDatePtBr(occ.date)}
+                                                            </TableCell>
+                                                            <TableCell>
+                                                                <Badge className={`text-[10px] font-semibold border ${String(occ.type || '').includes('Recebimento') ? 'bg-blue-50 text-blue-800 border-blue-200' : 'bg-amber-50 text-amber-800 border-amber-200'}`}>
+                                                                    {occ.type}
+                                                                </Badge>
+                                                            </TableCell>
+                                                            <TableCell className="text-slate-700 font-sans font-medium">
+                                                                {occ.description}
+                                                            </TableCell>
+                                                            <TableCell>
+                                                                <div className="flex gap-1.5 flex-wrap items-center">
+                                                                    {(occ.detailedPacks || []).map((p, pIdx) => (
+                                                                        <Badge key={pIdx} variant="outline" className="text-[9px] bg-slate-50 text-slate-700 border-slate-300">
+                                                                            <strong>{formatNumber(p.volumeCount)}</strong>&nbsp;{p.packagingCode}
+                                                                            {p.unitValue > 0 && (
+                                                                                <span className="text-emerald-700 ml-1">
+                                                                                    ({formatUnitRate(p.unitValue)})
+                                                                                </span>
+                                                                            )}
+                                                                        </Badge>
+                                                                    ))}
+                                                                </div>
+                                                            </TableCell>
+                                                            <TableCell className="text-right font-bold text-emerald-700">
+                                                                {formatCurrency(occ.amount)}
+                                                            </TableCell>
+                                                        </TableRow>
+                                                    ))}
+                                                </TableBody>
+                                            </Table>
+                                        </div>
+                                    </div>
+                                )}
                             </CardContent>
                         )}
                     </Card>

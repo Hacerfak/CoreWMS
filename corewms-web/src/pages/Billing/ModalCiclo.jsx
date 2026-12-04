@@ -37,6 +37,16 @@ const getCurrentRefMonth = () => {
     return `${String(today.getMonth() + 1).padStart(2, '0')}/${today.getFullYear()}`;
 };
 
+const toUtcDateBoundary = (dateValue, isEndOfDay = false) => {
+    const d = new Date(dateValue);
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return isEndOfDay
+        ? `${year}-${month}-${day}T23:59:59.999Z`
+        : `${year}-${month}-${day}T00:00:00.000Z`;
+};
+
 export default function ModalCiclo({ isOpen, onOpenChange, customers, reload }) {
     const canManageBilling = useHasPermission('billing:manage');
 
@@ -82,13 +92,8 @@ export default function ModalCiclo({ isOpen, onOpenChange, customers, reload }) 
         try {
             setIsSubmitting(true);
 
-            const fromDate = new Date(dateRange.from);
-            fromDate.setHours(0, 0, 0, 0);
-            const startUtc = fromDate.toISOString();
-
-            const toDate = new Date(dateRange.to || dateRange.from);
-            toDate.setHours(23, 59, 59, 999);
-            const endUtc = toDate.toISOString();
+            const startUtc = toUtcDateBoundary(dateRange.from, false);
+            const endUtc = toUtcDateBoundary(dateRange.to || dateRange.from, true);
 
             await customInstance({
                 url: '/api/billing/cycles/generate',

@@ -1,3 +1,4 @@
+using CoreWMS.Api.Features.Billing.Entities;
 using CoreWMS.Api.Features.Identity.Constants;
 using CoreWMS.Api.Infrastructure.Data;
 using CoreWMS.Api.Infrastructure.Security;
@@ -10,6 +11,8 @@ public record BillingItemDto(
     Guid Id,
     Guid BillingServiceId,
     string ServiceName,
+    int ServiceType,
+    bool IsDaily,
     DateTime ChargeDate,
     string? DocumentType,
     string? DocumentNumber,
@@ -73,20 +76,29 @@ public class GetBillingCycleDetailsHandler : IRequestHandler<GetBillingCycleDeta
             cycle.EndDate,
             cycle.Status.ToString(),
             cycle.TotalAmount,
-            cycle.Items.OrderByDescending(i => i.ChargeDate).ThenBy(i => i.Description).Select(i => new BillingItemDto(
-                i.Id,
-                i.BillingServiceId,
-                i.BillingService?.Name ?? i.Description,
-                i.ChargeDate,
-                i.DocumentType,
-                i.DocumentNumber,
-                i.DocumentId,
-                i.Description,
-                i.QuantityTotal,
-                i.ServiceTotal,
-                i.StatementDataJson,
-                i.ManualNotes
-            )).ToList()
+            cycle.Items.OrderByDescending(i => i.ChargeDate).ThenBy(i => i.Description).Select(i =>
+            {
+                var serviceType = i.BillingService?.Type ?? BillingServiceType.Manual_Entry;
+                var isManual = string.Equals(i.DocumentType, "Manual", StringComparison.OrdinalIgnoreCase);
+                var isDaily = !isManual && serviceType == BillingServiceType.Automatic_Daily;
+
+                return new BillingItemDto(
+                    i.Id,
+                    i.BillingServiceId,
+                    i.BillingService?.Name ?? i.Description,
+                    (int)serviceType,
+                    isDaily,
+                    i.ChargeDate,
+                    i.DocumentType,
+                    i.DocumentNumber,
+                    i.DocumentId,
+                    i.Description,
+                    i.QuantityTotal,
+                    i.ServiceTotal,
+                    i.StatementDataJson,
+                    i.ManualNotes
+                );
+            }).ToList()
         );
 
         return Results.Ok(dto);
