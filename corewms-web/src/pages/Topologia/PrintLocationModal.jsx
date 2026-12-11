@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Printer, Loader2, Tag, MapPin } from 'lucide-react';
 import { toast } from 'sonner';
 
-export default function PrintLocationModal({ open, onOpenChange, location }) {
+export default function PrintLocationModal({ open, onOpenChange, location, warehouseName }) {
     const canPrintFromTopology = useHasPermission(['topology:view', 'topology:manage']);
 
     const [selectedAgentName, setSelectedAgentName] = useState('');
@@ -17,21 +17,31 @@ export default function PrintLocationModal({ open, onOpenChange, location }) {
     const [selectedTemplateId, setSelectedTemplateId] = useState('');
     const [isPrinting, setIsPrinting] = useState(false);
 
-    const { data: agents = [], isLoading: isLoadingAgents } = useQuery({
+    const { data: agentsData, isLoading: isLoadingAgents } = useQuery({
         queryKey: ['/api/printing/agents'],
         queryFn: () => customInstance({ url: '/api/printing/agents', method: 'GET' }),
         enabled: open && canPrintFromTopology
     });
 
-    const { data: templates = [], isLoading: isLoadingTemplates } = useQuery({
+    const { data: templatesData, isLoading: isLoadingTemplates } = useQuery({
         queryKey: ['/api/printing/templates'],
         queryFn: () => customInstance({ url: '/api/printing/templates', method: 'GET' }),
         enabled: open && canPrintFromTopology
     });
 
+    const agents = useMemo(
+        () => (Array.isArray(agentsData) ? agentsData : (agentsData?.items || [])),
+        [agentsData]
+    );
+
+    const templates = useMemo(
+        () => (Array.isArray(templatesData) ? templatesData : (templatesData?.items || [])),
+        [templatesData]
+    );
+
     const availablePrinters = useMemo(() => {
         const agent = agents.find((a) => a.name === selectedAgentName);
-        return agent?.printers || [];
+        return Array.isArray(agent?.printers) ? agent.printers : [];
     }, [agents, selectedAgentName]);
 
     const handleOpenChange = (nextOpen) => {
@@ -80,7 +90,7 @@ export default function PrintLocationModal({ open, onOpenChange, location }) {
             toast.success(res?.message || `Etiqueta do endereço ${location.fullPath} enviada!`);
             handleOpenChange(false);
         } catch (err) {
-            toast.error(err.response?.data?.message || 'Erro ao enviar etiqueta de endereço.');
+            toast.error(err?.response?.data?.message || 'Erro ao enviar etiqueta de endereço.');
         } finally {
             setIsPrinting(false);
         }
@@ -104,7 +114,9 @@ export default function PrintLocationModal({ open, onOpenChange, location }) {
                             <MapPin size={15} className="text-blue-600 shrink-0" />
                             <span className="font-mono font-bold text-slate-900">{location.fullPath}</span>
                         </div>
-                        <span className="text-[11px] text-slate-500">{location.storageTypeName || 'Endereço'}</span>
+                        <span className="text-[11px] text-slate-500">
+                            {warehouseName ? `${warehouseName} • ` : ''}{location.storageTypeName || 'Endereço'}
+                        </span>
                     </div>
                 )}
 
@@ -121,7 +133,7 @@ export default function PrintLocationModal({ open, onOpenChange, location }) {
                             </SelectTrigger>
                             <SelectContent>
                                 {agents.map((a) => (
-                                    <SelectItem key={a.id} value={a.name}>
+                                    <SelectItem key={a.id || a.name} value={a.name}>
                                         {a.name} {a.isOnline ? '(Online)' : '(Offline)'}
                                     </SelectItem>
                                 ))}
@@ -141,7 +153,7 @@ export default function PrintLocationModal({ open, onOpenChange, location }) {
                             </SelectTrigger>
                             <SelectContent>
                                 {availablePrinters.map((p) => (
-                                    <SelectItem key={p.id} value={p.name}>
+                                    <SelectItem key={p.id || p.name} value={p.name}>
                                         {p.name}
                                     </SelectItem>
                                 ))}

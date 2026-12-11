@@ -32,20 +32,32 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Building, Plus, Edit, Trash2, Search, ChevronRight, Layers, Loader2, Upload, FileSpreadsheet, Download, Printer } from 'lucide-react';
 import { toast } from 'sonner';
 
-const warehouseSchema = z.object({ code: z.string().min(1), name: z.string().min(1), clearanceHeight: z.coerce.number().min(0.1) });
-const zoneSchema = z.object({ code: z.string().min(1), name: z.string().min(1) });
-const locationSchema = z.object({ code: z.string().min(1), storageTypeId: z.string().min(1), baseCapacity: z.coerce.number().min(1), isActive: z.boolean().default(true) });
+const warehouseSchema = z.object({
+    code: z.string().min(1, 'Informe o código do armazém.'),
+    name: z.string().min(1, 'Informe o nome do armazém.'),
+    clearanceHeight: z.coerce.number().min(0.1, 'Informe um pé direito válido.')
+});
+const zoneSchema = z.object({
+    code: z.string().min(1, 'Informe o código da zona.'),
+    name: z.string().min(1, 'Informe o nome da zona.')
+});
+const locationSchema = z.object({
+    code: z.string().min(1, 'Informe o código do endereço.'),
+    storageTypeId: z.string().min(1, 'Selecione o tipo de armazenamento.'),
+    baseCapacity: z.coerce.number().min(1, 'A capacidade deve ser de pelo menos 1.'),
+    isActive: z.boolean().default(true)
+});
 
 const EMPTY_WAREHOUSE = { code: '', name: '', clearanceHeight: '' };
 const EMPTY_ZONE = { code: '', name: '' };
 const EMPTY_LOCATION = { code: '', storageTypeId: '', baseCapacity: 1, isActive: true };
 
 const getErrorMessage = (err, fallback) => {
-    const data = err.response?.data;
+    const data = err?.response?.data;
     if (typeof data === 'string') return data;
     if (data?.message) return data.message;
     if (data?.title) return data.title;
-    return err.message || fallback;
+    return err?.message || fallback;
 };
 
 export default function LayoutFisicoTab() {
@@ -54,8 +66,8 @@ export default function LayoutFisicoTab() {
     const canViewTopology = useHasPermission(['topology:view', 'topology:manage']);
     const canManageTopology = useHasPermission('topology:manage');
 
-    const [selectedWarehouse, setSelectedWarehouse] = useState(null);
-    const [selectedZone, setSelectedZone] = useState(null);
+    const [selectedWarehouseId, setSelectedWarehouseId] = useState(null);
+    const [selectedZoneId, setSelectedZoneId] = useState(null);
     const [modalConfig, setModalConfig] = useState({ open: false, type: null, data: null });
     const [deleteConfirm, setDeleteConfirm] = useState({ open: false, type: null, id: null, label: '' });
 
@@ -64,6 +76,7 @@ export default function LayoutFisicoTab() {
     const [isImportModalOpen, setIsImportModalOpen] = useState(false);
     const [importFile, setImportFile] = useState(null);
     const [importResult, setImportResult] = useState(null);
+    const [isImporting, setIsImporting] = useState(false);
 
     const [searchLocation, setSearchLocation] = useState('');
     const [filterType, setFilterType] = useState('ALL');
@@ -71,25 +84,57 @@ export default function LayoutFisicoTab() {
     const [page, setPage] = useState(1);
     const PAGE_SIZE = 15;
 
-    const { data: warehouses = [], isLoading: loadingWarehouses } = useGetApiTopologyWarehouses(
+    const {
+        data: warehouses = [],
+        isLoading: loadingWarehouses,
+        refetch: refetchWarehouses
+    } = useGetApiTopologyWarehouses(
         undefined,
         { query: { enabled: canViewTopology } }
     );
+
     const { data: storageTypes = [] } = useGetApiTopologyStorageTypes({
         query: { enabled: canViewTopology }
     });
 
-    const { data: zones = [], isLoading: loadingZones } = useGetApiTopologyZonesWarehouseId(
+    const selectedWarehouse = useMemo(
+        () => warehouses.find(w => w.id === selectedWarehouseId) || null,
+        [warehouses, selectedWarehouseId]
+    );
+
+    const {
+        data: zones = [],
+        isLoading: loadingZones,
+        refetch: refetchZones
+    } = useGetApiTopologyZonesWarehouseId(
         selectedWarehouse?.id,
         undefined,
         { query: { enabled: Boolean(selectedWarehouse && canViewTopology) } }
     );
 
-    const { data: locations = [], isLoading: loadingLocations } = useGetApiTopologyLocationsZoneId(
+    const selectedZone = useMemo(
+        () => zones.find(z => z.id === selectedZoneId) || null,
+        [zones, selectedZoneId]
+    );
+
+    const {
+        data: locations = [],
+        isLoading: loadingLocations,
+        refetch: refetchLocations
+    } = useGetApiTopologyLocationsZoneId(
         selectedZone?.id,
         undefined,
         { query: { enabled: Boolean(selectedZone && canViewTopology) } }
     );
+
+    const invalidateTopologyCache = (segment) => {
+        queryClient.invalidateQueries({
+            predicate: (q) => {
+                const key = String(q.queryKey?.[0] || '');
+                return key.startsWith(`/api/topology/${segment}`) || key === 'topology-occupancy';
+            }
+        });
+    };
 
     const warehouseValues = modalConfig.type === 'warehouse' && modalConfig.data
         ? { code: modalConfig.data.code || '', name: modalConfig.data.name || '', clearanceHeight: modalConfig.data.clearanceHeight ?? '' }
@@ -127,92 +172,141 @@ export default function LayoutFisicoTab() {
     const selectedStorageTypeId = useWatch({ control: ctrlL, name: 'storageTypeId' });
 
     const { mutate: createW, isPending: isCreatingW } = usePostApiTopologyWarehouses({
-        onSuccess: () => {
-            toast.success('Armazém criado!');
-            queryClient.invalidateQueries({ queryKey: ['/api/topology/warehouses'] });
-            setModalConfig({ open: false, type: null, data: null });
-            resW(EMPTY_WAREHOUSE);
-        },
-        onError: (err) => toast.error(getErrorMessage(err, 'Erro ao criar armazém.'))
+        mutation: {
+            onSuccess: (res) => {
+                toast.success('Armazém cadastrado com sucesso!');
+                invalidateTopologyCache('warehouses');
+                refetchWarehouses();
+                if (res?.id) {
+                    setSelectedWarehouseId(res.id);
+                    setSelectedZoneId(null);
+                }
+                setModalConfig({ open: false, type: null, data: null });
+                resW(EMPTY_WAREHOUSE);
+            },
+            onError: (err) => toast.error(getErrorMessage(err, 'Erro ao criar armazém.'))
+        }
     });
 
     const { mutate: updateW, isPending: isUpdatingW } = usePutApiTopologyWarehousesId({
-        onSuccess: () => {
-            toast.success('Armazém atualizado!');
-            queryClient.invalidateQueries({ queryKey: ['/api/topology/warehouses'] });
-            setModalConfig({ open: false, type: null, data: null });
-        },
-        onError: (err) => toast.error(getErrorMessage(err, 'Erro ao atualizar armazém.'))
+        mutation: {
+            onSuccess: () => {
+                toast.success('Armazém atualizado com sucesso!');
+                invalidateTopologyCache('warehouses');
+                refetchWarehouses();
+                setModalConfig({ open: false, type: null, data: null });
+            },
+            onError: (err) => toast.error(getErrorMessage(err, 'Erro ao atualizar armazém.'))
+        }
     });
 
-    const { mutate: deleteW } = useDeleteApiTopologyWarehousesId({
-        onSuccess: () => {
-            toast.success('Armazém removido!');
-            queryClient.invalidateQueries({ queryKey: ['/api/topology/warehouses'] });
-            if (selectedWarehouse?.id === deleteConfirm.id) { setSelectedWarehouse(null); setSelectedZone(null); }
-            setDeleteConfirm({ open: false, type: null, id: null, label: '' });
-        },
-        onError: (err) => toast.error(getErrorMessage(err, 'Não foi possível excluir o armazém.'))
+    const { mutate: deleteW, isPending: isDeletingW } = useDeleteApiTopologyWarehousesId({
+        mutation: {
+            onSuccess: () => {
+                toast.success('Armazém removido com sucesso!');
+                if (selectedWarehouseId === deleteConfirm.id) {
+                    setSelectedWarehouseId(null);
+                    setSelectedZoneId(null);
+                }
+                invalidateTopologyCache('warehouses');
+                refetchWarehouses();
+                setDeleteConfirm({ open: false, type: null, id: null, label: '' });
+            },
+            onError: (err) => toast.error(getErrorMessage(err, 'Não foi possível excluir o armazém.'))
+        }
     });
 
     const { mutate: createZ, isPending: isCreatingZ } = usePostApiTopologyZones({
-        onSuccess: () => {
-            toast.success('Zona criada!');
-            queryClient.invalidateQueries({ queryKey: [`/api/topology/zones/${selectedWarehouse?.id}`] });
-            setModalConfig({ open: false, type: null, data: null });
-            resZ(EMPTY_ZONE);
-        },
-        onError: (err) => toast.error(getErrorMessage(err, 'Erro ao criar zona.'))
+        mutation: {
+            onSuccess: (res) => {
+                toast.success('Zona cadastrada com sucesso!');
+                invalidateTopologyCache('zones');
+                refetchZones();
+                if (res?.id) {
+                    setSelectedZoneId(res.id);
+                    setPage(1);
+                }
+                setModalConfig({ open: false, type: null, data: null });
+                resZ(EMPTY_ZONE);
+            },
+            onError: (err) => toast.error(getErrorMessage(err, 'Erro ao criar zona.'))
+        }
     });
 
     const { mutate: updateZ, isPending: isUpdatingZ } = usePutApiTopologyZonesId({
-        onSuccess: () => {
-            toast.success('Zona atualizada!');
-            queryClient.invalidateQueries({ queryKey: [`/api/topology/zones/${selectedWarehouse?.id}`] });
-            setModalConfig({ open: false, type: null, data: null });
-        },
-        onError: (err) => toast.error(getErrorMessage(err, 'Erro ao atualizar zona.'))
+        mutation: {
+            onSuccess: () => {
+                toast.success('Zona atualizada com sucesso!');
+                invalidateTopologyCache('zones');
+                refetchZones();
+                setModalConfig({ open: false, type: null, data: null });
+            },
+            onError: (err) => toast.error(getErrorMessage(err, 'Erro ao atualizar zona.'))
+        }
     });
 
-    const { mutate: deleteZ } = useDeleteApiTopologyZonesId({
-        onSuccess: () => {
-            toast.success('Zona removida!');
-            queryClient.invalidateQueries({ queryKey: [`/api/topology/zones/${selectedWarehouse?.id}`] });
-            if (selectedZone?.id === deleteConfirm.id) setSelectedZone(null);
-            setDeleteConfirm({ open: false, type: null, id: null, label: '' });
-        },
-        onError: (err) => toast.error(getErrorMessage(err, 'Não foi possível excluir a zona.'))
+    const { mutate: deleteZ, isPending: isDeletingZ } = useDeleteApiTopologyZonesId({
+        mutation: {
+            onSuccess: () => {
+                toast.success('Zona removida com sucesso!');
+                if (selectedZoneId === deleteConfirm.id) {
+                    setSelectedZoneId(null);
+                }
+                invalidateTopologyCache('zones');
+                refetchZones();
+                setDeleteConfirm({ open: false, type: null, id: null, label: '' });
+            },
+            onError: (err) => toast.error(getErrorMessage(err, 'Não foi possível excluir a zona.'))
+        }
     });
 
     const { mutate: createL, isPending: isCreatingL } = usePostApiTopologyLocations({
-        onSuccess: () => {
-            toast.success('Endereço criado!');
-            queryClient.invalidateQueries({ queryKey: [`/api/topology/locations/${selectedZone?.id}`] });
-            setModalConfig({ open: false, type: null, data: null });
-            resL(EMPTY_LOCATION);
-        },
-        onError: (err) => toast.error(getErrorMessage(err, 'Erro ao criar endereço.'))
+        mutation: {
+            onSuccess: () => {
+                toast.success('Endereço cadastrado com sucesso!');
+                invalidateTopologyCache('locations');
+                refetchLocations();
+                setModalConfig({ open: false, type: null, data: null });
+                resL(EMPTY_LOCATION);
+            },
+            onError: (err) => toast.error(getErrorMessage(err, 'Erro ao criar endereço.'))
+        }
     });
 
     const { mutate: updateL, isPending: isUpdatingL } = usePutApiTopologyLocationsId({
-        onSuccess: () => {
-            toast.success('Endereço atualizado!');
-            queryClient.invalidateQueries({ queryKey: [`/api/topology/locations/${selectedZone?.id}`] });
-            setModalConfig({ open: false, type: null, data: null });
-        },
-        onError: (err) => toast.error(getErrorMessage(err, 'Erro ao atualizar endereço.'))
+        mutation: {
+            onSuccess: () => {
+                toast.success('Endereço atualizado com sucesso!');
+                invalidateTopologyCache('locations');
+                refetchLocations();
+                setModalConfig({ open: false, type: null, data: null });
+            },
+            onError: (err) => toast.error(getErrorMessage(err, 'Erro ao atualizar endereço.'))
+        }
     });
 
-    const { mutate: deleteL } = useDeleteApiTopologyLocationsId({
-        onSuccess: () => {
-            toast.success('Endereço removido!');
-            queryClient.invalidateQueries({ queryKey: [`/api/topology/locations/${selectedZone?.id}`] });
-            setDeleteConfirm({ open: false, type: null, id: null, label: '' });
-        },
-        onError: (err) => toast.error(getErrorMessage(err, 'Não foi possível excluir o endereço.'))
+    const { mutate: deleteL, isPending: isDeletingL } = useDeleteApiTopologyLocationsId({
+        mutation: {
+            onSuccess: () => {
+                toast.success('Endereço removido com sucesso!');
+                invalidateTopologyCache('locations');
+                refetchLocations();
+                setDeleteConfirm({ open: false, type: null, id: null, label: '' });
+            },
+            onError: (err) => toast.error(getErrorMessage(err, 'Não foi possível excluir o endereço.'))
+        }
     });
 
-    const [isImporting, setIsImporting] = useState(false);
+    const downloadCsvBlob = (blob, filename) => {
+        const url = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.URL.revokeObjectURL(url);
+    };
 
     const handleDownloadTemplate = async () => {
         if (!canManageTopology) return;
@@ -223,16 +317,19 @@ export default function LayoutFisicoTab() {
                 responseType: 'blob'
             });
             const blob = response instanceof Blob ? response : new Blob([response], { type: 'text/csv;charset=utf-8;' });
-            const url = window.URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = 'modelo_importacao_enderecos.csv';
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
-            window.URL.revokeObjectURL(url);
+            downloadCsvBlob(blob, 'modelo_importacao_enderecos.csv');
             toast.success('Planilha modelo baixada!');
         } catch (err) {
+            if (err?.response?.status === 404) {
+                const whSample = selectedWarehouse?.code || warehouses[0]?.code || 'P1';
+                const znSample = selectedZone?.code || zones[0]?.code || 'C1';
+                const stSample = storageTypes[0]?.name || 'BLOCADO';
+                const csvContent = `\uFEFFARMAZEM;ZONA;ENDERECO;TIPO_ARMAZENAMENTO;CAPACIDADE\n${whSample};${znSample};AB01;${stSample};1\n`;
+                const fallbackBlob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+                downloadCsvBlob(fallbackBlob, 'modelo_importacao_enderecos.csv');
+                toast.success('Planilha modelo baixada!');
+                return;
+            }
             toast.error(getErrorMessage(err, 'Erro ao baixar planilha modelo.'));
         }
     };
@@ -241,7 +338,6 @@ export default function LayoutFisicoTab() {
         e.preventDefault();
         if (!canManageTopology) return;
         if (!importFile) return toast.warning('Selecione um arquivo CSV para importar.');
-        if (!selectedZone) return toast.warning('Selecione uma Zona de destino primeiro.');
 
         setIsImporting(true);
         setImportResult(null);
@@ -251,7 +347,7 @@ export default function LayoutFisicoTab() {
             formData.append('file', importFile);
 
             const res = await customInstance({
-                url: `/api/topology/zones/${selectedZone.id}/locations/import`,
+                url: '/api/topology/locations/import',
                 method: 'POST',
                 data: formData,
                 headers: { 'Content-Type': 'multipart/form-data' }
@@ -259,7 +355,10 @@ export default function LayoutFisicoTab() {
 
             setImportResult(res);
             toast.success(res?.message || 'Importação concluída!');
-            queryClient.invalidateQueries({ queryKey: [`/api/topology/locations/${selectedZone.id}`] });
+            invalidateTopologyCache('locations');
+            if (selectedZone?.id) {
+                refetchLocations();
+            }
         } catch (err) {
             toast.error(getErrorMessage(err, 'Erro ao importar endereços.'));
         } finally {
@@ -272,13 +371,15 @@ export default function LayoutFisicoTab() {
         if (modalConfig.data?.id) updateW({ id: modalConfig.data.id, data });
         else createW({ data });
     };
+
     const onSubmitZ = (data) => {
-        if (!canManageTopology) return;
+        if (!canManageTopology || !selectedWarehouse) return;
         if (modalConfig.data?.id) updateZ({ id: modalConfig.data.id, data: { ...data, warehouseId: selectedWarehouse.id } });
         else createZ({ data: { ...data, warehouseId: selectedWarehouse.id } });
     };
+
     const onSubmitL = (data) => {
-        if (!canManageTopology) return;
+        if (!canManageTopology || !selectedWarehouse || !selectedZone) return;
         const fullPath = `${selectedWarehouse.code}-${selectedZone.code}-${data.code.toUpperCase()}`;
         if (modalConfig.data?.id) updateL({ id: modalConfig.data.id, data: { ...data, fullPath } });
         else createL({ data: { ...data, zoneId: selectedZone.id, fullPath } });
@@ -304,6 +405,7 @@ export default function LayoutFisicoTab() {
     const paginatedLocations = filteredLocations.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
     const hasLocationActions = canViewTopology || canManageTopology;
+    const isDeleting = isDeletingW || isDeletingZ || isDeletingL;
 
     return (
         <div className="flex flex-col h-full space-y-4">
@@ -323,7 +425,7 @@ export default function LayoutFisicoTab() {
                                 : warehouses.map(w => (
                                     <div
                                         key={w.id}
-                                        onClick={() => { setSelectedWarehouse(w); setSelectedZone(null); setPage(1); }}
+                                        onClick={() => { setSelectedWarehouseId(w.id); setSelectedZoneId(null); setPage(1); }}
                                         className={`p-3 flex items-center justify-between cursor-pointer transition-colors ${selectedWarehouse?.id === w.id ? 'bg-blue-50 border-b border-blue-100' : 'hover:bg-slate-50'}`}
                                     >
                                         <div className="flex items-center gap-2">
@@ -364,7 +466,7 @@ export default function LayoutFisicoTab() {
                                     : zones.map(z => (
                                         <div
                                             key={z.id}
-                                            onClick={() => { setSelectedZone(z); setPage(1); }}
+                                            onClick={() => { setSelectedZoneId(z.id); setPage(1); }}
                                             className={`p-3 flex items-center justify-between cursor-pointer transition-colors ${selectedZone?.id === z.id ? 'bg-emerald-50 border-b border-emerald-100' : 'hover:bg-slate-50'}`}
                                         >
                                             <div className="flex items-center gap-2">
@@ -396,9 +498,9 @@ export default function LayoutFisicoTab() {
                     <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
                         <div className="flex items-center gap-2 font-semibold text-slate-800 text-sm">
                             <Layers className="w-4 h-4 text-purple-600" />
-                            <span>Endereços {selectedZone ? `(${selectedWarehouse.code}-${selectedZone.code})` : ''}</span>
+                            <span>Endereços {selectedWarehouse && selectedZone ? `(${selectedWarehouse.code}-${selectedZone.code})` : ''}</span>
                         </div>
-                        {canManageTopology && selectedZone && (
+                        {canManageTopology && (
                             <div className="flex items-center gap-2">
                                 <Button
                                     size="sm"
@@ -408,13 +510,15 @@ export default function LayoutFisicoTab() {
                                 >
                                     <Upload className="w-3.5 h-3.5" /> Importar CSV
                                 </Button>
-                                <Button
-                                    size="sm"
-                                    className="h-8 gap-1 text-xs bg-blue-600 hover:bg-blue-700 text-white"
-                                    onClick={() => { resL(EMPTY_LOCATION); setModalConfig({ open: true, type: 'location', data: null }); }}
-                                >
-                                    <Plus className="w-3.5 h-3.5" /> Novo Endereço
-                                </Button>
+                                {selectedZone && (
+                                    <Button
+                                        size="sm"
+                                        className="h-8 gap-1 text-xs bg-blue-600 hover:bg-blue-700 text-white"
+                                        onClick={() => { resL(EMPTY_LOCATION); setModalConfig({ open: true, type: 'location', data: null }); }}
+                                    >
+                                        <Plus className="w-3.5 h-3.5" /> Novo Endereço
+                                    </Button>
+                                )}
                             </div>
                         )}
                     </div>
@@ -452,7 +556,9 @@ export default function LayoutFisicoTab() {
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
-                                {loadingLocations ? (
+                                {!selectedZone ? (
+                                    <TableRow><TableCell colSpan={hasLocationActions ? 5 : 4} className="h-24 text-center text-xs text-slate-400">Selecione uma zona para visualizar os endereços.</TableCell></TableRow>
+                                ) : loadingLocations ? (
                                     <TableRow><TableCell colSpan={hasLocationActions ? 5 : 4} className="h-24 text-center"><Loader2 className="w-6 h-6 animate-spin text-blue-600 mx-auto" /></TableCell></TableRow>
                                 ) : paginatedLocations.length === 0 ? (
                                     <TableRow><TableCell colSpan={hasLocationActions ? 5 : 4} className="h-24 text-center text-slate-500">Nenhum endereço listado.</TableCell></TableRow>
@@ -495,7 +601,7 @@ export default function LayoutFisicoTab() {
                         </Table>
                     </div>
 
-                    {filteredLocations.length > 0 && (
+                    {selectedZone && filteredLocations.length > 0 && (
                         <div className="p-3 border-t border-slate-100 bg-slate-50 flex items-center justify-between shrink-0 text-xs text-slate-500">
                             <span>Mostrando {(page - 1) * PAGE_SIZE + 1} a {Math.min(page * PAGE_SIZE, filteredLocations.length)} de {filteredLocations.length} endereços</span>
                             <div className="flex gap-2">
@@ -517,14 +623,24 @@ export default function LayoutFisicoTab() {
                                 <div className="space-y-1.5"><Label>Código (Ex: P1) *</Label><Input {...regW('code')} disabled={Boolean(modalConfig.data?.id)} />{errW.code && <p className="text-xs text-rose-500">{errW.code.message}</p>}</div>
                                 <div className="space-y-1.5"><Label>Nome *</Label><Input {...regW('name')} />{errW.name && <p className="text-xs text-rose-500">{errW.name.message}</p>}</div>
                                 <div className="space-y-1.5"><Label>Pé Direito Livre (m) *</Label><Input type="number" step="0.1" {...regW('clearanceHeight')} />{errW.clearanceHeight && <p className="text-xs text-rose-500">{errW.clearanceHeight.message}</p>}</div>
-                                <DialogFooter><Button type="submit" disabled={isCreatingW || isUpdatingW} className="bg-blue-600 text-white w-full">Salvar</Button></DialogFooter>
+                                <DialogFooter>
+                                    <Button type="submit" disabled={isCreatingW || isUpdatingW} className="bg-blue-600 hover:bg-blue-700 text-white w-full">
+                                        {(isCreatingW || isUpdatingW) && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
+                                        Salvar
+                                    </Button>
+                                </DialogFooter>
                             </form>
                         )}
                         {modalConfig.type === 'zone' && (
                             <form onSubmit={subZ(onSubmitZ)} className="space-y-4">
                                 <div className="space-y-1.5"><Label>Código (Ex: C1) *</Label><Input {...regZ('code')} />{errZ.code && <p className="text-xs text-rose-500">{errZ.code.message}</p>}</div>
                                 <div className="space-y-1.5"><Label>Nome *</Label><Input {...regZ('name')} />{errZ.name && <p className="text-xs text-rose-500">{errZ.name.message}</p>}</div>
-                                <DialogFooter><Button type="submit" disabled={isCreatingZ || isUpdatingZ} className="bg-blue-600 text-white w-full">Salvar</Button></DialogFooter>
+                                <DialogFooter>
+                                    <Button type="submit" disabled={isCreatingZ || isUpdatingZ} className="bg-blue-600 hover:bg-blue-700 text-white w-full">
+                                        {(isCreatingZ || isUpdatingZ) && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
+                                        Salvar
+                                    </Button>
+                                </DialogFooter>
                             </form>
                         )}
                         {modalConfig.type === 'location' && (
@@ -532,7 +648,7 @@ export default function LayoutFisicoTab() {
                                 <div className="space-y-1.5"><Label>Código (Ex: B1) *</Label><Input {...regL('code')} />{errL.code && <p className="text-xs text-rose-500">{errL.code.message}</p>}</div>
                                 <div className="space-y-1.5">
                                     <Label>Tipo de Armazenamento *</Label>
-                                    <Select onValueChange={(v) => setValL('storageTypeId', v)} value={selectedStorageTypeId}>
+                                    <Select onValueChange={(v) => setValL('storageTypeId', v, { shouldValidate: true })} value={selectedStorageTypeId}>
                                         <SelectTrigger><SelectValue placeholder="Selecione..." /></SelectTrigger>
                                         <SelectContent>{storageTypes.map(t => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}</SelectContent>
                                     </Select>
@@ -549,7 +665,12 @@ export default function LayoutFisicoTab() {
                                     />
                                     <Label htmlFor="locActiveCheck" className="text-sm font-medium text-slate-700 cursor-pointer">Endereço Ativo</Label>
                                 </div>
-                                <DialogFooter><Button type="submit" disabled={isCreatingL || isUpdatingL} className="bg-blue-600 text-white w-full">Salvar</Button></DialogFooter>
+                                <DialogFooter>
+                                    <Button type="submit" disabled={isCreatingL || isUpdatingL} className="bg-blue-600 hover:bg-blue-700 text-white w-full">
+                                        {(isCreatingL || isUpdatingL) && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
+                                        Salvar
+                                    </Button>
+                                </DialogFooter>
                             </form>
                         )}
                     </DialogContent>
@@ -557,20 +678,23 @@ export default function LayoutFisicoTab() {
             )}
 
             {canManageTopology && (
-                <Dialog open={deleteConfirm.open} onOpenChange={(o) => !o && setDeleteConfirm({ open: false, type: null, id: null, label: '' })}>
+                <Dialog open={deleteConfirm.open} onOpenChange={(o) => !o && !isDeleting && setDeleteConfirm({ open: false, type: null, id: null, label: '' })}>
                     <DialogContent className="sm:max-w-[400px] bg-white">
                         <DialogHeader><DialogTitle>Confirmar Exclusão</DialogTitle></DialogHeader>
                         <p className="text-sm text-slate-600">Excluir <strong>{deleteConfirm.label}</strong>?</p>
                         <DialogFooter>
-                            <Button variant="outline" onClick={() => setDeleteConfirm({ open: false, type: null, id: null, label: '' })}>Cancelar</Button>
-                            <Button onClick={confirmDeleteAction} className="bg-rose-600 text-white">Excluir</Button>
+                            <Button variant="outline" disabled={isDeleting} onClick={() => setDeleteConfirm({ open: false, type: null, id: null, label: '' })}>Cancelar</Button>
+                            <Button disabled={isDeleting} onClick={confirmDeleteAction} className="bg-rose-600 hover:bg-rose-700 text-white">
+                                {isDeleting && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
+                                Excluir
+                            </Button>
                         </DialogFooter>
                     </DialogContent>
                 </Dialog>
             )}
 
             {canManageTopology && (
-                <Dialog open={isImportModalOpen} onOpenChange={(o) => { if (!o) { setIsImportModalOpen(false); setImportFile(null); setImportResult(null); } }}>
+                <Dialog open={isImportModalOpen} onOpenChange={(o) => { if (!o && !isImporting) { setIsImportModalOpen(false); setImportFile(null); setImportResult(null); } }}>
                     <DialogContent className="sm:max-w-[500px] bg-white">
                         <DialogHeader>
                             <DialogTitle className="flex items-center gap-2">
@@ -580,10 +704,16 @@ export default function LayoutFisicoTab() {
                         </DialogHeader>
                         <form onSubmit={handleImportSubmit} className="space-y-4">
                             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-2">
-                                <div className="font-semibold text-slate-800">
-                                    Zona selecionada: <span className="font-mono text-purple-700">{selectedWarehouse?.code}-{selectedZone?.code}</span>
-                                </div>
-                                <p>Baixe o arquivo modelo para ver as colunas esperadas e os tipos de armazenamento disponíveis.</p>
+                                {selectedWarehouse && selectedZone ? (
+                                    <div className="font-semibold text-slate-800">
+                                        Zona em foco: <span className="font-mono text-purple-700">{selectedWarehouse.code}-{selectedZone.code}</span>
+                                    </div>
+                                ) : (
+                                    <div className="font-semibold text-slate-800">
+                                        Importação em lote por Armazém e Zona informados na planilha
+                                    </div>
+                                )}
+                                <p>Baixe o arquivo modelo para ver as colunas esperadas (<span className="font-mono">ARMAZEM;ZONA;ENDERECO;TIPO_ARMAZENAMENTO;CAPACIDADE</span>) e os tipos de armazenamento disponíveis.</p>
                                 <Button type="button" variant="outline" size="sm" onClick={handleDownloadTemplate} className="h-7 text-xs gap-1.5 bg-white">
                                     <Download className="w-3.5 h-3.5" /> Baixar Planilha Modelo (.csv)
                                 </Button>
@@ -598,7 +728,7 @@ export default function LayoutFisicoTab() {
                                 />
                             </div>
                             {importResult && (
-                                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 space-y-1">
+                                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 space-y-1 max-h-40 overflow-y-auto">
                                     <div className="font-semibold">{importResult.message || 'Importação finalizada.'}</div>
                                     {Array.isArray(importResult.errors) && importResult.errors.length > 0 && (
                                         <div className="text-rose-700 pt-1">
@@ -608,7 +738,7 @@ export default function LayoutFisicoTab() {
                                 </div>
                             )}
                             <DialogFooter>
-                                <Button type="button" variant="outline" onClick={() => setIsImportModalOpen(false)}>Fechar</Button>
+                                <Button type="button" variant="outline" disabled={isImporting} onClick={() => setIsImportModalOpen(false)}>Fechar</Button>
                                 <Button type="submit" disabled={isImporting || !importFile} className="bg-purple-600 hover:bg-purple-700 text-white">
                                     {isImporting && <Loader2 className="w-4 h-4 mr-2 animate-spin" />} Importar
                                 </Button>

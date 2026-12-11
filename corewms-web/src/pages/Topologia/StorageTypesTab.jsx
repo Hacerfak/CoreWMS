@@ -38,6 +38,35 @@ const DEFAULT_VALUES = {
     allowMixedBatches: false,
 };
 
+const ROLE_TO_NUMBER = {
+    1: 1,
+    2: 2,
+    3: 3,
+    4: 4,
+    Storage: 1,
+    Dock: 2,
+    Quality: 3,
+    Virtual: 4,
+};
+
+const STRATEGY_TO_NUMBER = {
+    1: 1,
+    2: 2,
+    Unitary: 1,
+    DynamicStacking: 2,
+};
+
+const normalizeRole = (role) => ROLE_TO_NUMBER[role] ?? (Number(role) || 1);
+const normalizeStrategy = (strategy) => STRATEGY_TO_NUMBER[strategy] ?? (Number(strategy) || 1);
+
+const getErrorMessage = (err, fallback) => {
+    const data = err?.response?.data;
+    if (typeof data === 'string') return data;
+    if (data?.message) return data.message;
+    if (data?.title) return data.title;
+    return err?.message || fallback;
+};
+
 export default function StorageTypesTab() {
     const queryClient = useQueryClient();
 
@@ -48,18 +77,28 @@ export default function StorageTypesTab() {
     const [selectedType, setSelectedType] = useState(null);
     const [typeToDelete, setTypeToDelete] = useState(null);
 
-    const { data: storageTypes = [], isLoading } = useGetApiTopologyStorageTypes({
+    const { data: storageTypes = [], isLoading, refetch } = useGetApiTopologyStorageTypes({
         query: { enabled: canViewTopology }
     });
 
-    const { register, control, handleSubmit, setValue, formState: { errors } } = useForm({
+    const invalidateStorageTypesCache = () => {
+        queryClient.invalidateQueries({
+            predicate: (q) => {
+                const key = String(q.queryKey?.[0] || '');
+                return key.startsWith('/api/topology/storage-types') || key === 'topology-occupancy';
+            }
+        });
+        refetch();
+    };
+
+    const { register, control, handleSubmit, setValue, reset, formState: { errors } } = useForm({
         resolver: zodResolver(storageTypeSchema),
         defaultValues: DEFAULT_VALUES,
         values: selectedType
             ? {
                 name: selectedType.name || '',
-                role: Number(selectedType.role) || 1,
-                capacityStrategy: Number(selectedType.capacityStrategy) || 1,
+                role: normalizeRole(selectedType.role),
+                capacityStrategy: normalizeStrategy(selectedType.capacityStrategy),
                 allowMixedProducts: Boolean(selectedType.allowMixedProducts),
                 allowMixedBatches: Boolean(selectedType.allowMixedBatches),
             }
@@ -71,33 +110,36 @@ export default function StorageTypesTab() {
     const { mutate: createType, isPending: isCreating } = usePostApiTopologyStorageTypes({
         mutation: {
             onSuccess: () => {
-                toast.success('Tipo criado com sucesso!');
-                queryClient.invalidateQueries({ queryKey: ['/api/topology/storage-types'] });
+                toast.success('Tipo de armazenamento criado com sucesso!');
+                invalidateStorageTypesCache();
                 setIsModalOpen(false);
+                setSelectedType(null);
+                reset(DEFAULT_VALUES);
             },
-            onError: (err) => toast.error(err.response?.data?.message || 'Erro ao criar.')
+            onError: (err) => toast.error(getErrorMessage(err, 'Erro ao criar tipo de armazenamento.'))
         }
     });
 
     const { mutate: updateType, isPending: isUpdating } = usePutApiTopologyStorageTypesId({
         mutation: {
             onSuccess: () => {
-                toast.success('Tipo atualizado!');
-                queryClient.invalidateQueries({ queryKey: ['/api/topology/storage-types'] });
+                toast.success('Tipo de armazenamento atualizado com sucesso!');
+                invalidateStorageTypesCache();
                 setIsModalOpen(false);
+                setSelectedType(null);
             },
-            onError: (err) => toast.error(err.response?.data?.message || 'Erro ao atualizar.')
+            onError: (err) => toast.error(getErrorMessage(err, 'Erro ao atualizar tipo de armazenamento.'))
         }
     });
 
     const { mutate: deleteType, isPending: isDeleting } = useDeleteApiTopologyStorageTypesId({
         mutation: {
             onSuccess: () => {
-                toast.success('Tipo removido!');
-                queryClient.invalidateQueries({ queryKey: ['/api/topology/storage-types'] });
+                toast.success('Tipo de armazenamento removido com sucesso!');
+                invalidateStorageTypesCache();
                 setTypeToDelete(null);
             },
-            onError: (err) => toast.error(err.response?.data?.message || 'Erro ao remover.')
+            onError: (err) => toast.error(getErrorMessage(err, 'Erro ao remover tipo de armazenamento.'))
         }
     });
 
@@ -110,7 +152,7 @@ export default function StorageTypesTab() {
     const isSaving = isCreating || isUpdating;
 
     const getRoleBadge = (role) => {
-        switch (role) {
+        switch (normalizeRole(role)) {
             case 1: return <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200">Armazenamento</Badge>;
             case 2: return <Badge variant="outline" className="bg-amber-50 text-amber-700 border-amber-200">Doca</Badge>;
             case 3: return <Badge variant="outline" className="bg-rose-50 text-rose-700 border-rose-200">Qualidade</Badge>;
@@ -126,7 +168,14 @@ export default function StorageTypesTab() {
             <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
                 <h3 className="font-semibold text-slate-800">Tipos de Armazenamento</h3>
                 {canManageTopology && (
-                    <Button onClick={() => { setSelectedType(null); setIsModalOpen(true); }} className="bg-blue-600 hover:bg-blue-700 text-white h-8">
+                    <Button
+                        onClick={() => {
+                            setSelectedType(null);
+                            reset(DEFAULT_VALUES);
+                            setIsModalOpen(true);
+                        }}
+                        className="bg-blue-600 hover:bg-blue-700 text-white h-8"
+                    >
                         <Plus className="mr-2 h-4 w-4" /> Novo Tipo
                     </Button>
                 )}
@@ -161,7 +210,9 @@ export default function StorageTypesTab() {
                                     </div>
                                 </TableCell>
                                 <TableCell>
-                                    {type.capacityStrategy === 1 ? <Badge variant="outline" className="bg-slate-100">Unitária</Badge> : <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200">Dinâmica</Badge>}
+                                    {normalizeStrategy(type.capacityStrategy) === 1
+                                        ? <Badge variant="outline" className="bg-slate-100">Unitária</Badge>
+                                        : <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200">Dinâmica</Badge>}
                                 </TableCell>
                                 <TableCell>
                                     <div className="flex gap-2">
@@ -181,15 +232,23 @@ export default function StorageTypesTab() {
                 </Table>
             </div>
 
-            {/* Modal de Criação/Edição */}
             {canManageTopology && (
-                <Dialog open={isModalOpen} onOpenChange={(open) => { setIsModalOpen(open); if (!open) setSelectedType(null); }}>
+                <Dialog
+                    open={isModalOpen}
+                    onOpenChange={(open) => {
+                        if (isSaving) return;
+                        setIsModalOpen(open);
+                        if (!open) {
+                            setSelectedType(null);
+                            reset(DEFAULT_VALUES);
+                        }
+                    }}
+                >
                     <DialogContent className="sm:max-w-md bg-white">
                         <DialogHeader>
                             <DialogTitle>{selectedType ? 'Editar Tipo' : 'Novo Tipo de Armazenamento'}</DialogTitle>
                         </DialogHeader>
                         <form onSubmit={handleSubmit(onSubmit)} className="space-y-5 py-2">
-
                             <div className="space-y-1.5">
                                 <Label>Nome (Ex: Blocado Padrão) *</Label>
                                 <Input {...register('name')} className={errors.name ? 'border-rose-500' : ''} />
@@ -237,7 +296,7 @@ export default function StorageTypesTab() {
                             </div>
 
                             <DialogFooter>
-                                <Button type="button" variant="outline" onClick={() => setIsModalOpen(false)}>Cancelar</Button>
+                                <Button type="button" variant="outline" disabled={isSaving} onClick={() => setIsModalOpen(false)}>Cancelar</Button>
                                 <Button type="submit" disabled={isSaving} className="bg-slate-900 text-white">
                                     {isSaving ? <Loader2 className="animate-spin h-4 w-4" /> : 'Salvar'}
                                 </Button>
@@ -247,17 +306,26 @@ export default function StorageTypesTab() {
                 </Dialog>
             )}
 
-            {/* Modal de Exclusão */}
             {canManageTopology && (
-                <AlertDialog open={!!typeToDelete} onOpenChange={(open) => !open && setTypeToDelete(null)}>
-                    <AlertDialogContent>
+                <AlertDialog open={Boolean(typeToDelete)} onOpenChange={(open) => !open && !isDeleting && setTypeToDelete(null)}>
+                    <AlertDialogContent className="bg-white">
                         <AlertDialogHeader>
                             <AlertDialogTitle>Excluir Tipo de Armazenamento?</AlertDialogTitle>
                             <AlertDialogDescription>Esta ação é irreversível e só ocorrerá se não houver endereços vinculados.</AlertDialogDescription>
                         </AlertDialogHeader>
                         <AlertDialogFooter>
                             <AlertDialogCancel disabled={isDeleting}>Cancelar</AlertDialogCancel>
-                            <AlertDialogAction onClick={() => deleteType({ id: typeToDelete?.id })} disabled={isDeleting} className="bg-rose-600 hover:bg-rose-700 text-white">Confirmar</AlertDialogAction>
+                            <AlertDialogAction
+                                onClick={(e) => {
+                                    e.preventDefault();
+                                    if (typeToDelete?.id) deleteType({ id: typeToDelete.id });
+                                }}
+                                disabled={isDeleting}
+                                className="bg-rose-600 hover:bg-rose-700 text-white"
+                            >
+                                {isDeleting && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
+                                Confirmar
+                            </AlertDialogAction>
                         </AlertDialogFooter>
                     </AlertDialogContent>
                 </AlertDialog>

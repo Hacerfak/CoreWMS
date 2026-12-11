@@ -106,6 +106,8 @@ export default function OcupacaoEstimativaTab() {
     });
 
     const isLoading = isQueryLoading || isFetching;
+    const showEstimationCols = Boolean(canManageTopology && appliedParams.includeEstimation);
+    const tableColSpan = showEstimationCols ? 9 : 6;
 
     const handleApplyFiltersAndSimulation = (e) => {
         e?.preventDefault();
@@ -122,8 +124,8 @@ export default function OcupacaoEstimativaTab() {
             const parsedClearance = parseFloat(String(clearanceInput).replace(',', '.'));
             const parsedPallet = parseFloat(String(palletHeightInput).replace(',', '.'));
 
-            const hasAnySimInput = String(clearanceInput).trim() !== '' || String(palletHeightInput).trim() !== '';
-            if (hasAnySimInput) {
+            const hasClearance = String(clearanceInput).trim() !== '';
+            if (hasClearance) {
                 if (!parsedClearance || parsedClearance <= 0) {
                     toast.warning('Informe uma altura livre do galpão maior que zero para calcular a estimativa.');
                     return;
@@ -172,9 +174,11 @@ export default function OcupacaoEstimativaTab() {
                                 onValueChange={(v) => {
                                     setWarehouseId(v);
                                     setZoneId('ALL');
-                                    const selected = warehouses.find((w) => w.id === v);
-                                    if (selected?.clearanceHeight && !clearanceInput) {
-                                        setClearanceInput(String(selected.clearanceHeight));
+                                    if (v === 'ALL') {
+                                        setClearanceInput('');
+                                    } else {
+                                        const selected = warehouses.find((w) => w.id === v);
+                                        setClearanceInput(selected?.clearanceHeight ? String(selected.clearanceHeight) : '');
                                     }
                                 }}
                             >
@@ -414,7 +418,7 @@ export default function OcupacaoEstimativaTab() {
                                 <TableHead className="text-right">Base (Chão)</TableHead>
                                 <TableHead className="text-right">HUs Ocupadas</TableHead>
                                 <TableHead className="text-right">Qtd Ocupada</TableHead>
-                                {canManageTopology && appliedParams.includeEstimation && (
+                                {showEstimationCols && (
                                     <>
                                         <TableHead className="text-right">Níveis Efetivos</TableHead>
                                         <TableHead className="text-right">Cap. Estimada</TableHead>
@@ -427,13 +431,13 @@ export default function OcupacaoEstimativaTab() {
                         <TableBody>
                             {isLoading ? (
                                 <TableRow>
-                                    <TableCell colSpan={9} className="h-28 text-center">
+                                    <TableCell colSpan={tableColSpan} className="h-28 text-center">
                                         <Loader2 className="w-6 h-6 animate-spin text-blue-600 mx-auto" />
                                     </TableCell>
                                 </TableRow>
                             ) : currentLocations.length === 0 ? (
                                 <TableRow>
-                                    <TableCell colSpan={9} className="h-28 text-center text-xs text-slate-500">
+                                    <TableCell colSpan={tableColSpan} className="h-28 text-center text-xs text-slate-500">
                                         Nenhuma posição encontrada para os filtros selecionados.
                                     </TableCell>
                                 </TableRow>
@@ -449,7 +453,7 @@ export default function OcupacaoEstimativaTab() {
                                             <TableCell className="text-right font-mono text-xs">{loc.baseCapacity}</TableCell>
                                             <TableCell className="text-right font-mono text-xs font-bold">{loc.occupiedHandlingUnits}</TableCell>
                                             <TableCell className="text-right font-mono text-xs">{(loc.occupiedQuantity ?? 0).toLocaleString('pt-BR')}</TableCell>
-                                            {canManageTopology && appliedParams.includeEstimation && (
+                                            {showEstimationCols && (
                                                 <>
                                                     <TableCell className="text-right font-mono text-xs text-blue-700">
                                                         {est ? est.effectiveMaxStackingPerFootprint : '-'}
