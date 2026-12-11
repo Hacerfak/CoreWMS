@@ -13,11 +13,14 @@ using CoreWMS.Api.Features.Inventory.Entities;
 using CoreWMS.Api.Features.Inventory.Enums;
 using CoreWMS.Api.Features.Inventory.Operations;
 using CoreWMS.Api.Features.Products;
+using CoreWMS.Api.Features.Topology.Entities;
 using CoreWMS.Api.Features.Topology.Enums;
 using CoreWMS.Api.Infrastructure.Data;
 using CoreWMS.Api.Infrastructure.Security;
+using Dapper;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace CoreWMS.Api.Features.Inbound.Legacy;
 
@@ -25,6 +28,20 @@ public record ImportLegacyInventoryCommand(byte[] FileBytes) : IRequest<IResult>
 
 public class ImportLegacyInventoryHandler : IRequestHandler<ImportLegacyInventoryCommand, IResult>
 {
+    private static readonly CultureInfo PtBr = CultureInfo.GetCultureInfo("pt-BR");
+    private static readonly TimeZoneInfo BrasiliaTimeZone = GetBrasiliaTimeZone();
+
+    private static readonly string[] AcceptedDateFormats =
+    [
+        "dd/MM/yyyy HH:mm:ss",
+        "dd/MM/yyyy HH:mm",
+        "d/M/yyyy HH:mm:ss",
+        "d/M/yyyy HH:mm",
+        "dd/MM/yyyy",
+        "yyyy-MM-dd HH:mm:ss",
+        "yyyy-MM-dd"
+    ];
+
     private readonly ApplicationDbContext _db;
     private readonly ITenantProvider _tenant;
     private readonly IMediator _mediator;
@@ -40,20 +57,34 @@ public class ImportLegacyInventoryHandler : IRequestHandler<ImportLegacyInventor
     {
         var companyId = _tenant.GetCompanyId();
 
-        var content = Encoding.UTF8.GetString(request.FileBytes);
+        var content = Encoding.UTF8.GetString(request.FileBytes).TrimStart('\uFEFF');
         var lines = content.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.RemoveEmptyEntries);
         if (lines.Length <= 1) return Results.BadRequest(new { Message = "Planilha vazia." });
 
-        var customers = await _db.Customers
+        var customerList = await _db.Customers
             .AsNoTracking()
             .Where(c => c.CompanyId == companyId)
-            .ToDictionaryAsync(c => c.Cnpj, c => c.Id, ct);
+            .Select(c => new { c.Id, c.Cnpj })
+            .ToListAsync(ct);
 
-        var locations = await _db.Locations
+        var customers = customerList
+            .GroupBy(c => NormalizeCnpj(c.Cnpj))
+            .Where(g => !string.IsNullOrEmpty(g.Key))
+            .ToDictionary(g => g.Key, g => g.First().Id);
+
+        var locationList = await _db.Locations
             .AsNoTracking()
             .Include(l => l.StorageType)
             .Where(l => l.Zone.Warehouse.Code != "")
-            .ToDictionaryAsync(l => l.FullPath.ToUpper(), l => l, ct);
+            .ToListAsync(ct);
+
+        var locationsExact = locationList
+            .GroupBy(l => l.FullPath.Trim().ToUpperInvariant())
+            .ToDictionary(g => g.Key, g => g.First());
+
+        var locationsNormalized = locationList
+            .GroupBy(l => NormalizeLocationKey(l.FullPath))
+            .ToDictionary(g => g.Key, g => g.First());
 
         var openOrders = await _db.InboundOrders
             .Include(o => o.Items)
@@ -90,7 +121,7 @@ public class ImportLegacyInventoryHandler : IRequestHandler<ImportLegacyInventor
 
         int insertedHus = 0;
         var errors = new List<string>();
-        var husToInsert = new List<HandlingUnit>();
+        var husToInsert = new List<(HandlingUnit Hu, DateTime? LegacyCreatedAtUtc)>();
         var kardexMovements = new List<RecordKardexMovementItemDto>();
         var affectedOrders = new HashSet<InboundOrder>();
         var productsToSyncWeights = new Dictionary<Guid, ProductWeightSyncItemDto>();
@@ -100,15 +131,17 @@ public class ImportLegacyInventoryHandler : IRequestHandler<ImportLegacyInventor
             var cols = lines[i].Split(';');
             if (cols.Length < 18) continue;
 
-            var lpn = cols[0].Trim().ToUpper().Replace("\"", "");
-            var sku = cols[1].Trim().ToUpper().Replace("\"", "");
+            var lpn = cols[0].Trim().ToUpperInvariant().Replace("\"", "");
+            var sku = cols[1].Trim().ToUpperInvariant().Replace("\"", "");
             var loteRaw = cols[5].Trim().Replace("\"", "");
-            var cleanLote = string.IsNullOrWhiteSpace(loteRaw) ? null : loteRaw.ToUpper();
+            var cleanLote = string.IsNullOrWhiteSpace(loteRaw) ? null : loteRaw.ToUpperInvariant();
+            var rawCreatedAt = cols[6].Trim().Replace("\"", "");
             var quantity = ParseBrDecimal(cols[7]);
-            var locationPath = cols[10].Trim().ToUpper().Replace("\"", "");
+            var locationPath = cols[10].Trim().ToUpperInvariant().Replace("\"", "");
             var nfNumero = cols[11].Trim().Replace("\"", "");
             var nfSerie = cols[12].Trim().Replace("\"", "");
-            var depositanteCnpj = cols[14].Trim().Replace("\"", "");
+            var depositanteCnpjRaw = cols[14].Trim().Replace("\"", "");
+            var depositanteCnpj = NormalizeCnpj(depositanteCnpjRaw);
             var isBlocked = !string.IsNullOrWhiteSpace(cols[16].Replace("\"", ""));
             var qualityStatus = isBlocked ? QualityStatus.Quarantine : QualityStatus.Available;
 
@@ -118,13 +151,24 @@ public class ImportLegacyInventoryHandler : IRequestHandler<ImportLegacyInventor
 
             if (existingHus.Contains(lpn)) continue;
 
+            DateTime? legacyCreatedAtUtc = null;
+            if (!string.IsNullOrWhiteSpace(rawCreatedAt))
+            {
+                legacyCreatedAtUtc = ParseBrasiliaToUtc(rawCreatedAt);
+                if (!legacyCreatedAtUtc.HasValue)
+                {
+                    errors.Add($"Linha {i + 1}: Data de criação da HU inválida ('{rawCreatedAt}').");
+                    continue;
+                }
+            }
+
             if (!customers.TryGetValue(depositanteCnpj, out var customerId))
             {
-                errors.Add($"Linha {i + 1}: Depositante CNPJ {depositanteCnpj} não encontrado no sistema.");
+                errors.Add($"Linha {i + 1}: Depositante CNPJ {depositanteCnpjRaw} não encontrado no sistema.");
                 continue;
             }
 
-            if (!locations.TryGetValue(locationPath, out var locationObj))
+            if (!TryResolveLocation(locationsExact, locationsNormalized, locationPath, out var locationObj))
             {
                 errors.Add($"Linha {i + 1}: Endereço {locationPath} não cadastrado na Topologia.");
                 continue;
@@ -183,7 +227,6 @@ public class ImportLegacyInventoryHandler : IRequestHandler<ImportLegacyInventor
             decimal huUnitNet = (quantity > 0 && pesoLiquidoTotal > 0) ? Math.Round(pesoLiquidoTotal / quantity, 4) : 0m;
             decimal huUnitGross = (quantity > 0 && pesoBrutoTotal > 0) ? Math.Round(pesoBrutoTotal / quantity, 4) : 0m;
 
-            // Se a planilha forneceu pesos válidos, armazena para sincronização no domínio Products
             if (huUnitNet > 0 || huUnitGross > 0)
             {
                 decimal validNet = huUnitNet > 0 ? huUnitNet : huUnitGross;
@@ -247,7 +290,7 @@ public class ImportLegacyInventoryHandler : IRequestHandler<ImportLegacyInventor
                 hu.MoveTo(locationObj.Id);
             }
 
-            husToInsert.Add(hu);
+            husToInsert.Add((hu, legacyCreatedAtUtc));
             existingHus.Add(lpn);
             insertedHus++;
 
@@ -286,7 +329,16 @@ public class ImportLegacyInventoryHandler : IRequestHandler<ImportLegacyInventor
 
         if (husToInsert.Any())
         {
-            _db.HandlingUnits.AddRange(husToInsert);
+            _db.HandlingUnits.AddRange(husToInsert.Select(x => x.Hu));
+
+            // Preserva a data original de criação (UTC) antes do INSERT do EF Core
+            foreach (var (hu, legacyCreatedAtUtc) in husToInsert)
+            {
+                if (legacyCreatedAtUtc.HasValue)
+                {
+                    _db.Entry(hu).Property(h => h.CreatedAt).CurrentValue = legacyCreatedAtUtc.Value;
+                }
+            }
 
             // FECHAMENTO COMPULSÓRIO DAS ORDENS & LIMPEZA DE EXPECTATIVAS RESIDUAIS
             foreach (var order in affectedOrders)
@@ -315,6 +367,22 @@ public class ImportLegacyInventoryHandler : IRequestHandler<ImportLegacyInventor
 
             await _db.SaveChangesAsync(ct);
 
+            // Garantia extra: caso o SaveChangesAsync sobrescreva CreatedAt em entidades Added, restaura o timestamp original
+            var overwrittenDates = husToInsert
+                .Where(x => x.LegacyCreatedAtUtc.HasValue && x.Hu.CreatedAt != x.LegacyCreatedAtUtc.Value)
+                .Select(x => new { Id = x.Hu.Id, CreatedAt = x.LegacyCreatedAtUtc!.Value })
+                .ToList();
+
+            if (overwrittenDates.Any())
+            {
+                var connection = _db.Database.GetDbConnection();
+                var transaction = _db.Database.CurrentTransaction?.GetDbTransaction();
+                await connection.ExecuteAsync(
+                    "UPDATE \"HandlingUnits\" SET \"CreatedAt\" = @CreatedAt WHERE \"Id\" = @Id",
+                    overwrittenDates,
+                    transaction);
+            }
+
             // 1. Gravação desacoplada e em lote no Kardex
             if (kardexMovements.Any())
             {
@@ -338,7 +406,7 @@ public class ImportLegacyInventoryHandler : IRequestHandler<ImportLegacyInventor
         });
     }
 
-    private (InboundOrder? Order, InboundOrderItem? Item) FindOrderAndItem(
+    private static (InboundOrder? Order, InboundOrderItem? Item) FindOrderAndItem(
         List<InboundOrder> orders, Guid customerId, string nfNumero, string nfSerie, string sku)
     {
         foreach (var order in orders.Where(o => o.CustomerId == customerId))
@@ -349,18 +417,69 @@ public class ImportLegacyInventoryHandler : IRequestHandler<ImportLegacyInventor
 
             if (serieKey == nfSerie && nfKey == nfNumero)
             {
-                var item = order.Items.FirstOrDefault(i => i.RawSkuCode.ToUpper() == sku.ToUpper());
+                var item = order.Items.FirstOrDefault(i => i.RawSkuCode.Equals(sku, StringComparison.OrdinalIgnoreCase));
                 if (item != null) return (order, item);
             }
         }
         return (null, null);
     }
 
+    private static bool TryResolveLocation(
+        Dictionary<string, Location> exactMap,
+        Dictionary<string, Location> normalizedMap,
+        string rawLocationPath,
+        out Location location)
+    {
+        if (exactMap.TryGetValue(rawLocationPath, out location!))
+            return true;
+
+        return normalizedMap.TryGetValue(NormalizeLocationKey(rawLocationPath), out location!);
+    }
+
+    private static string NormalizeCnpj(string? cnpj)
+    {
+        if (string.IsNullOrWhiteSpace(cnpj)) return string.Empty;
+        var digits = new string(cnpj.Where(char.IsDigit).ToArray());
+        return string.IsNullOrEmpty(digits) ? string.Empty : digits.PadLeft(14, '0');
+    }
+
+    private static string NormalizeLocationKey(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return string.Empty;
+        return path.Replace("-", "").Replace(" ", "").Trim().ToUpperInvariant();
+    }
+
+    private static DateTime? ParseBrasiliaToUtc(string rawValue)
+    {
+        var clean = rawValue.Replace("\"", "").Trim();
+        if (string.IsNullOrWhiteSpace(clean)) return null;
+
+        if (DateTime.TryParseExact(clean, AcceptedDateFormats, PtBr, DateTimeStyles.None, out var localDt) ||
+            DateTime.TryParse(clean, PtBr, DateTimeStyles.None, out localDt))
+        {
+            var unspecified = DateTime.SpecifyKind(localDt, DateTimeKind.Unspecified);
+            return TimeZoneInfo.ConvertTimeToUtc(unspecified, BrasiliaTimeZone);
+        }
+
+        return null;
+    }
+
+    private static TimeZoneInfo GetBrasiliaTimeZone()
+    {
+        string[] tzIds = ["America/Sao_Paulo", "E. South America Standard Time", "Central Brazilian Standard Time"];
+        foreach (var id in tzIds)
+        {
+            try { return TimeZoneInfo.FindSystemTimeZoneById(id); }
+            catch { }
+        }
+        return TimeZoneInfo.CreateCustomTimeZone("Brasilia", TimeSpan.FromHours(-3), "Brasilia", "Brasilia");
+    }
+
     private static decimal ParseBrDecimal(string value)
     {
         if (string.IsNullOrWhiteSpace(value)) return 0;
         var cleanValue = value.Replace("\"", "").Trim();
-        return decimal.TryParse(cleanValue, NumberStyles.Number, new CultureInfo("pt-BR"), out var result) ? result : 0;
+        return decimal.TryParse(cleanValue, NumberStyles.Number, PtBr, out var result) ? result : 0;
     }
 }
 
