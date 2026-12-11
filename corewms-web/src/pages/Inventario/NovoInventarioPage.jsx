@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -12,10 +13,6 @@ import {
     ClipboardCheck, ArrowLeft, CheckCircle2, Loader2,
     Lock, ShieldAlert, MapPin, Search, ChevronDown, X, Check
 } from 'lucide-react';
-import { useGetApiCustomers } from '@/api/generated/customers/customers';
-import { useGetApiProducts } from '@/api/generated/products/products';
-import { useGetApiTopologyLocationsStorage } from '@/api/generated/topology/topology';
-import { useGetApiUsers } from '@/api/generated/users/users';
 import { customInstance } from '@/api/orval-mutator';
 import { useHasPermission } from '@/hooks/useHasPermission';
 import { toast } from 'sonner';
@@ -349,28 +346,60 @@ export default function NovoInventarioPage() {
     const [selectedLocationIds, setSelectedLocationIds] = useState([]);
     const [batch, setBatch] = useState('');
 
-    // APIs de Apoio
-    const { data: customersData } = useGetApiCustomers(
-        { OnlyActive: true, PageSize: 100 },
-        { query: { enabled: canManageCycleCount && canViewCustomers } }
-    );
-    const customers = customersData?.items || (Array.isArray(customersData) ? customersData : []);
-
-    const { data: productsData } = useGetApiProducts(
-        { PageSize: 100 },
-        { query: { enabled: canManageCycleCount && canViewProducts } }
-    );
-    const products = productsData?.items || (Array.isArray(productsData) ? productsData : []);
-
-    const { data: locations = [] } = useGetApiTopologyLocationsStorage({
-        query: { enabled: canManageCycleCount }
+    // APIs de Apoio (via useQuery + customInstance para evitar conflito de assinatura do Orval)
+    const { data: customersData } = useQuery({
+        queryKey: ['/api/customers', { OnlyActive: true, PageSize: 500 }],
+        queryFn: () => customInstance({
+            url: '/api/customers',
+            method: 'GET',
+            params: { OnlyActive: true, PageSize: 500 }
+        }),
+        enabled: Boolean(canManageCycleCount && canViewCustomers)
     });
-
-    const { data: usersData } = useGetApiUsers(
-        { PageSize: 100 },
-        { query: { enabled: canManageCycleCount && canViewUsers } }
+    const customers = useMemo(
+        () => (Array.isArray(customersData) ? customersData : (customersData?.items || [])),
+        [customersData]
     );
-    const users = usersData?.items || (Array.isArray(usersData) ? usersData : []);
+
+    const { data: productsData } = useQuery({
+        queryKey: ['/api/products', { PageSize: 1000 }],
+        queryFn: () => customInstance({
+            url: '/api/products',
+            method: 'GET',
+            params: { PageSize: 1000 }
+        }),
+        enabled: Boolean(canManageCycleCount && canViewProducts)
+    });
+    const products = useMemo(
+        () => (Array.isArray(productsData) ? productsData : (productsData?.items || [])),
+        [productsData]
+    );
+
+    const { data: locationsData } = useQuery({
+        queryKey: ['/api/topology/locations/storage'],
+        queryFn: () => customInstance({
+            url: '/api/topology/locations/storage',
+            method: 'GET'
+        }),
+        enabled: Boolean(canManageCycleCount)
+    });
+    const locations = useMemo(
+        () => (Array.isArray(locationsData) ? locationsData : (locationsData?.items || [])),
+        [locationsData]
+    );
+
+    const { data: usersData } = useQuery({
+        queryKey: ['/api/users'],
+        queryFn: () => customInstance({
+            url: '/api/users',
+            method: 'GET'
+        }),
+        enabled: Boolean(canManageCycleCount && canViewUsers)
+    });
+    const users = useMemo(
+        () => (Array.isArray(usersData) ? usersData : (usersData?.items || [])),
+        [usersData]
+    );
 
     const handleCreatePlan = async (e) => {
         if (e) e.preventDefault();
@@ -400,7 +429,7 @@ export default function NovoInventarioPage() {
             toast.success(res?.message || 'Plano de inventário criado em modo Rascunho com sucesso!');
             navigate('/inventario/gestao');
         } catch (err) {
-            toast.error(err.response?.data?.message || 'Erro ao criar plano de inventário.');
+            toast.error(err?.response?.data?.message || 'Erro ao criar plano de inventário.');
         } finally {
             setIsSubmitting(false);
         }
@@ -470,7 +499,11 @@ export default function NovoInventarioPage() {
                                 <SelectTrigger className="bg-white text-xs border-slate-300"><SelectValue placeholder="Livre para qualquer operador" /></SelectTrigger>
                                 <SelectContent>
                                     <SelectItem value="UNASSIGNED">Pool Livre (Qualquer Operador)</SelectItem>
-                                    {users.map(u => <SelectItem key={u.id} value={u.id}>{u.name}</SelectItem>)}
+                                    {users.map(u => (
+                                        <SelectItem key={u.id} value={u.id}>
+                                            {u.name || u.fullName || u.email}
+                                        </SelectItem>
+                                    ))}
                                 </SelectContent>
                             </Select>
                         </div>
