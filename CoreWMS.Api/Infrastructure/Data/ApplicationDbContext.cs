@@ -419,6 +419,8 @@ public class ApplicationDbContext : DbContext
             b.HasKey(x => x.Id);
             b.Property(x => x.HoldNotes).HasMaxLength(1000);
             b.Property(x => x.ReleaseNotes).HasMaxLength(1000);
+            b.Property(x => x.HeldByUserName).HasMaxLength(150);
+            b.Property(x => x.ReleasedByUserName).HasMaxLength(150);
 
             b.HasIndex(x => x.HandlingUnitId);
             b.HasIndex(x => new { x.CompanyId, x.IsResolved });
@@ -427,6 +429,8 @@ public class ApplicationDbContext : DbContext
             b.HasOne(x => x.HoldReason).WithMany().HasForeignKey(x => x.HoldReasonId).OnDelete(DeleteBehavior.Restrict);
             b.HasOne(x => x.ReleaseReason).WithMany().HasForeignKey(x => x.ReleaseReasonId).OnDelete(DeleteBehavior.Restrict);
             b.HasOne(x => x.OriginalLocation).WithMany().HasForeignKey(x => x.OriginalLocationId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne(x => x.HeldByUser).WithMany().HasForeignKey(x => x.HeldByUserId).OnDelete(DeleteBehavior.SetNull);
+            b.HasOne(x => x.ReleasedByUser).WithMany().HasForeignKey(x => x.ReleasedByUserId).OnDelete(DeleteBehavior.SetNull);
         });
 
         builder.Entity<QualityEventImage>(b =>

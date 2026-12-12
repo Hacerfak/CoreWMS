@@ -51,6 +51,9 @@ public class BatchReleaseQualityHandler : IRequestHandler<BatchReleaseQualityCom
     public async Task<IResult> Handle(BatchReleaseQualityCommand request, CancellationToken ct)
     {
         var companyId = _tenant.GetCompanyId();
+        var currentUserId = _tenant.TryGetUserId();
+        var currentUserName = _tenant.GetUserName();
+
         var inputHuIds = request.HandlingUnitIds ?? new List<Guid>();
         var inputEventIds = request.EventIds ?? new List<Guid>();
 
@@ -106,6 +109,7 @@ public class BatchReleaseQualityHandler : IRequestHandler<BatchReleaseQualityCom
 
         int releasedCount = 0;
         var kardexMovements = new List<RecordKardexMovementItemDto>();
+        var cleanNotes = request.Notes.Trim();
 
         foreach (var hu in hus)
         {
@@ -117,7 +121,7 @@ public class BatchReleaseQualityHandler : IRequestHandler<BatchReleaseQualityCom
 
             foreach (var ev in huOpenEvents)
             {
-                ev.Resolve(request.ReasonId, request.Notes.Trim());
+                ev.Resolve(request.ReasonId, cleanNotes, currentUserId, currentUserName);
             }
 
             if (oldQualityStatus != QualityStatus.Available)
@@ -148,7 +152,7 @@ public class BatchReleaseQualityHandler : IRequestHandler<BatchReleaseQualityCom
                     QuantityChange: 0m,
                     BalanceAfter: hu.CurrentQuantity,
                     SourceDocumentId: hu.ReceiptDocumentId,
-                    SourceDocumentNumber: $"DEVOLUÇÃO PÓS-INSPEÇÃO PARA POSIÇÃO {origPath}",
+                    SourceDocumentNumber: Truncate($"DEVOLUÇÃO PÓS-INSPEÇÃO PARA POSIÇÃO {origPath}", 100),
                     CompanyId: companyId
                 ));
             }
@@ -162,7 +166,7 @@ public class BatchReleaseQualityHandler : IRequestHandler<BatchReleaseQualityCom
                 QuantityChange: 0m,
                 BalanceAfter: hu.CurrentQuantity,
                 SourceDocumentId: hu.ReceiptDocumentId,
-                SourceDocumentNumber: $"LIBERAÇÃO TÉCNICA ({oldQualityStatus} -> Available): {request.Notes.Trim()}",
+                SourceDocumentNumber: Truncate($"LIBERAÇÃO ({oldQualityStatus}->Available) [{currentUserName}]: {cleanNotes}", 100),
                 CompanyId: companyId
             ));
 
@@ -189,6 +193,9 @@ public class BatchReleaseQualityHandler : IRequestHandler<BatchReleaseQualityCom
             Message = $"{releasedCount} Unidade(s) de Manuseio liberada(s) com sucesso!"
         });
     }
+
+    private static string Truncate(string value, int maxLength)
+        => value.Length <= maxLength ? value : value[..maxLength];
 }
 
 public static class BatchReleaseQualityEndpoints

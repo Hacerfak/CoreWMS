@@ -17,13 +17,13 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261118185405_AddCustomerIdToYardAppointment";
+    public override string LastMigrationId => "20261212012632_AddQualityEventAuditUsers";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
 #pragma warning disable 612, 618
         modelBuilder
-            .HasAnnotation("ProductVersion", "11.0.0")
+            .HasAnnotation("ProductVersion", "11.0.1")
             .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
         NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -2280,6 +2280,13 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid>("HandlingUnitId")
                     .HasColumnType("uuid");
 
+                b.Property<Guid?>("HeldByUserId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("HeldByUserName")
+                    .HasMaxLength(150)
+                    .HasColumnType("character varying(150)");
+
                 b.Property<string>("HoldNotes")
                     .IsRequired()
                     .HasMaxLength(1000)
@@ -2301,6 +2308,13 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid?>("ReleaseReasonId")
                     .HasColumnType("uuid");
 
+                b.Property<Guid?>("ReleasedByUserId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("ReleasedByUserName")
+                    .HasMaxLength(150)
+                    .HasColumnType("character varying(150)");
+
                 b.Property<DateTime?>("UpdatedAt")
                     .HasColumnType("timestamp with time zone");
 
@@ -2308,11 +2322,15 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("HandlingUnitId");
 
+                b.HasIndex("HeldByUserId");
+
                 b.HasIndex("HoldReasonId");
 
                 b.HasIndex("OriginalLocationId");
 
                 b.HasIndex("ReleaseReasonId");
+
+                b.HasIndex("ReleasedByUserId");
 
                 b.HasIndex("CompanyId", "IsResolved");
 
@@ -3158,6 +3176,11 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
 
+                b.HasOne("CoreWMS.Api.Features.Identity.Entities.User", "HeldByUser")
+                    .WithMany()
+                    .HasForeignKey("HeldByUserId")
+                    .OnDelete(DeleteBehavior.SetNull);
+
                 b.HasOne("CoreWMS.Api.Features.Quality.Entities.QualityReason", "HoldReason")
                     .WithMany()
                     .HasForeignKey("HoldReasonId")
@@ -3174,13 +3197,22 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("ReleaseReasonId")
                     .OnDelete(DeleteBehavior.Restrict);
 
+                b.HasOne("CoreWMS.Api.Features.Identity.Entities.User", "ReleasedByUser")
+                    .WithMany()
+                    .HasForeignKey("ReleasedByUserId")
+                    .OnDelete(DeleteBehavior.SetNull);
+
                 b.Navigation("HandlingUnit");
+
+                b.Navigation("HeldByUser");
 
                 b.Navigation("HoldReason");
 
                 b.Navigation("OriginalLocation");
 
                 b.Navigation("ReleaseReason");
+
+                b.Navigation("ReleasedByUser");
             });
 
         modelBuilder.Entity("CoreWMS.Api.Features.Quality.Entities.QualityEventImage", b =>

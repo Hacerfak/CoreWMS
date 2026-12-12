@@ -26,7 +26,6 @@ public static class ListTemplatesEndpoints
     {
         app.MapGet("/api/printing/templates", async (IMediator mediator) => await mediator.Send(new ListTemplatesQuery()))
            .WithTags("Printing")
-           .RequireAuthorization()
-           .RequirePermission(Permissions.Printing.Manage);
+           .RequireAuthorization();
     }
 }

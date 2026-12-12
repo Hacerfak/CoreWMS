@@ -1,6 +1,4 @@
-import { useState } from 'react';
-import { useGetApiInventoryHandlingUnits } from '@/api/generated/inventory/inventory';
-import { useGetApiCustomers } from '@/api/generated/customers/customers';
+import { useState, useMemo } from 'react';
 import { customInstance } from '@/api/orval-mutator';
 import { useQueryClient, useQuery } from '@tanstack/react-query';
 import { useHasPermission } from '@/hooks/useHasPermission';
@@ -16,12 +14,11 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
 import {
     ShieldAlert, ShieldCheck, AlertTriangle, Search, Loader2,
-    Layers, MapPin, Lock, RefreshCw, Tag, ClipboardList, PackageSearch
+    Layers, MapPin, Lock, RefreshCw, Tag, ClipboardList, PackageSearch, User
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { DatePicker } from '@/components/ui/date-picker';
 
-// Componentes Modais Modulares da Qualidade
 import RegisterHoldModal from './RegisterHoldModal';
 import BulkHoldModal from './BulkHoldModal';
 import ReleaseQualityModal from './ReleaseQualityModal';
@@ -41,7 +38,7 @@ export default function QualidadePage() {
     const canHoldQuality = useHasPermission('quality:hold');
     const canReleaseQuality = useHasPermission('quality:release');
     const canViewCustomers = useHasPermission('customers:view');
-    const canViewStockForQuality = useHasPermission(['inventory:view', 'quality:view', 'quality:hold']);
+    const canViewStockForQuality = useHasPermission(['inventory:view', 'quality:view', 'quality:hold', 'quality:manage']);
 
     const [now] = useState(() => Date.now());
     const [currentTab, setCurrentTab] = useState('estoque');
@@ -50,7 +47,8 @@ export default function QualidadePage() {
     // ESTADO: ABA 1 - ESTOQUE & BLOQUEIOS
     // ==========================================
     const [stockCustomer, setStockCustomer] = useState('ALL');
-    const [stockQuality, setStockQuality] = useState('BLOCKED_ONLY');
+    const [stockQuality, setStockQuality] = useState('ALL');
+    const [stockReasonId, setStockReasonId] = useState('ALL');
     const [stockLpn, setStockLpn] = useState('');
     const [stockPage, setStockPage] = useState(1);
     const STOCK_PAGE_SIZE = 20;
@@ -60,13 +58,13 @@ export default function QualidadePage() {
     const [isHoldModalOpen, setIsHoldModalOpen] = useState(false);
     const [isBulkHoldModalOpen, setIsBulkHoldModalOpen] = useState(false);
     const [isReleaseFromStockModalOpen, setIsReleaseFromStockModalOpen] = useState(false);
-    const [holdTargetStatus, setHoldTargetStatus] = useState('3');
 
     // ==========================================
     // ESTADO: ABA 2 - PRONTUÁRIOS & LAUDOS (QUALITY EVENTS)
     // ==========================================
     const [eventsCustomer] = useState('ALL');
     const [eventsStatus, setEventsStatus] = useState('OPEN_ONLY');
+    const [eventsReasonId, setEventsReasonId] = useState('ALL');
     const [eventsSearch, setEventsSearch] = useState('');
     const [eventsStartDate, setEventsStartDate] = useState(undefined);
     const [eventsEndDate, setEventsEndDate] = useState(undefined);
@@ -80,62 +78,102 @@ export default function QualidadePage() {
     const [preloadedEventToView, setPreloadedEventToView] = useState(null);
 
     // ==========================================
-    // DADOS MESTRES (DEPOSITANTES E ENDPOINTS)
+    // DADOS MESTRES (DEPOSITANTES E MOTIVOS)
     // ==========================================
-    const { data: customersData } = useGetApiCustomers(
-        { OnlyActive: true, PageSize: 500 },
-        { query: { enabled: canViewCustomers } }
-    );
-    const customers = customersData?.items || (Array.isArray(customersData) ? customersData : []);
-
-    // FETCH: ABA 1 (ESTOQUE)
-    const getStockQualityParam = () => {
-        if (stockQuality === 'ALL' || stockQuality === 'BLOCKED_ONLY') return undefined;
-        return stockQuality;
-    };
-
-    const { data: stockResponse, isLoading: isStockLoading, isFetching: isStockFetching } = useGetApiInventoryHandlingUnits(
-        {
-            Lpn: stockLpn,
-            Page: stockPage,
-            PageSize: STOCK_PAGE_SIZE,
-            ...(stockCustomer !== 'ALL' && { CustomerId: stockCustomer }),
-            ...(getStockQualityParam() && { QualityStatus: getStockQualityParam() })
-        },
-        { query: { enabled: canViewStockForQuality } }
+    const { data: customersData } = useQuery({
+        queryKey: ['/api/customers', { OnlyActive: true, PageSize: 500 }],
+        queryFn: () => customInstance({
+            url: '/api/customers',
+            method: 'GET',
+            params: { OnlyActive: true, PageSize: 500 }
+        }),
+        enabled: Boolean(canViewCustomers)
+    });
+    const customers = useMemo(
+        () => (Array.isArray(customersData) ? customersData : (customersData?.items || [])),
+        [customersData]
     );
 
-    const rawStockHus = stockResponse?.items || (Array.isArray(stockResponse) ? stockResponse : []);
-    const stockHus = stockQuality === 'BLOCKED_ONLY'
-        ? rawStockHus.filter(h => h.qualityStatus !== 'Available')
-        : rawStockHus;
-    const stockTotalCount = stockResponse?.totalCount || 0;
-    const stockTotalPages = Math.ceil(stockTotalCount / STOCK_PAGE_SIZE);
-    const selectedStockHusObj = stockHus.filter(h => selectedStockHuIds.includes(h.id));
+    const { data: reasonsData, refetch: refetchReasons } = useQuery({
+        queryKey: ['qualityReasonsList'],
+        queryFn: () => customInstance({ url: '/api/quality/reasons', method: 'GET' }),
+        enabled: Boolean(canViewQuality || canHoldQuality)
+    });
+    const reasons = useMemo(
+        () => (Array.isArray(reasonsData) ? reasonsData : (reasonsData?.items || [])),
+        [reasonsData]
+    );
 
-    // FETCH: ABA 2 (PRONTUÁRIOS - QUALITY EVENTS)
-    const { data: eventsResponse, isLoading: isEventsLoading, isFetching: isEventsFetching, refetch: refetchEvents } = useQuery({
-        queryKey: ['qualityEvents', eventsPage, eventsCustomer, eventsStatus, eventsSearch, eventsStartDate, eventsEndDate],
+    // FETCH: ABA 1 (ESTOQUE DE QUALIDADE SERVER-SIDE)
+    const {
+        data: stockResponse,
+        isLoading: isStockLoading,
+        isFetching: isStockFetching,
+        refetch: refetchStock
+    } = useQuery({
+        queryKey: ['qualityStock', stockPage, stockCustomer, stockQuality, stockReasonId, stockLpn],
         queryFn: async () => {
             const params = new URLSearchParams();
-            params.append('Page', String(eventsPage));
-            params.append('PageSize', String(EVENTS_PAGE_SIZE));
-            if (eventsCustomer !== 'ALL') params.append('CustomerId', eventsCustomer);
-            if (eventsStatus === 'OPEN_ONLY') params.append('IsResolved', 'false');
-            if (eventsStatus === 'RESOLVED_ONLY') params.append('IsResolved', 'true');
-            if (eventsSearch.trim()) params.append('Search', eventsSearch.trim());
+            params.append('page', String(stockPage));
+            params.append('pageSize', String(STOCK_PAGE_SIZE));
+            params.append('statusFilter', stockQuality);
+
+            if (stockLpn.trim()) params.append('search', stockLpn.trim());
+            if (stockCustomer !== 'ALL') params.append('customerId', stockCustomer);
+            if (stockReasonId !== 'ALL') params.append('reasonId', stockReasonId);
+
+            return await customInstance({
+                url: `/api/quality/stock?${params.toString()}`,
+                method: 'GET'
+            });
+        },
+        enabled: Boolean(canViewStockForQuality)
+    });
+
+    const stockHus = useMemo(
+        () => stockResponse?.items || (Array.isArray(stockResponse) ? stockResponse : []),
+        [stockResponse]
+    );
+    const stockTotalCount = stockResponse?.totalCount ?? stockHus.length;
+    const stockTotalPages = Math.ceil(stockTotalCount / STOCK_PAGE_SIZE);
+    const selectedStockHusObj = useMemo(
+        () => stockHus.filter(h => selectedStockHuIds.includes(h.id)),
+        [stockHus, selectedStockHuIds]
+    );
+    const hasBlockedSelectedInStock = useMemo(
+        () => selectedStockHusObj.some(h => h.qualityStatus !== 'Available'),
+        [selectedStockHusObj]
+    );
+
+    // FETCH: ABA 2 (PRONTUÁRIOS - QUALITY EVENTS & KPIs)
+    const {
+        data: eventsResponse,
+        isLoading: isEventsLoading,
+        isFetching: isEventsFetching,
+        refetch: refetchEvents
+    } = useQuery({
+        queryKey: ['qualityEvents', eventsPage, eventsCustomer, eventsStatus, eventsReasonId, eventsSearch, eventsStartDate, eventsEndDate],
+        queryFn: async () => {
+            const params = new URLSearchParams();
+            params.append('page', String(eventsPage));
+            params.append('pageSize', String(EVENTS_PAGE_SIZE));
+            if (eventsCustomer !== 'ALL') params.append('customerId', eventsCustomer);
+            if (eventsReasonId !== 'ALL') params.append('reasonId', eventsReasonId);
+            if (eventsStatus === 'OPEN_ONLY') params.append('isResolved', 'false');
+            if (eventsStatus === 'RESOLVED_ONLY') params.append('isResolved', 'true');
+            if (eventsSearch.trim()) params.append('search', eventsSearch.trim());
 
             const pad = (n) => String(n).padStart(2, '0');
             if (eventsStartDate instanceof Date && !isNaN(eventsStartDate.getTime())) {
-                params.append('StartDate', `${eventsStartDate.getFullYear()}-${pad(eventsStartDate.getMonth() + 1)}-${pad(eventsStartDate.getDate())}`);
+                params.append('startDate', `${eventsStartDate.getFullYear()}-${pad(eventsStartDate.getMonth() + 1)}-${pad(eventsStartDate.getDate())}`);
             }
             if (eventsEndDate instanceof Date && !isNaN(eventsEndDate.getTime())) {
-                params.append('EndDate', `${eventsEndDate.getFullYear()}-${pad(eventsEndDate.getMonth() + 1)}-${pad(eventsEndDate.getDate())}`);
+                params.append('endDate', `${eventsEndDate.getFullYear()}-${pad(eventsEndDate.getMonth() + 1)}-${pad(eventsEndDate.getDate())}`);
             }
 
             return await customInstance({ url: `/api/quality/events?${params.toString()}`, method: 'GET' });
         },
-        enabled: canViewQuality
+        enabled: Boolean(canViewQuality)
     });
 
     const eventsList = eventsResponse?.items || [];
@@ -143,8 +181,51 @@ export default function QualidadePage() {
     const selectedEventsObj = eventsList.filter(e => selectedEventIds.includes(e.id));
 
     // ==========================================
-    // AÇÕES DE SELEÇÃO: ABA ESTOQUE
+    // SINCRONIZAÇÃO IMEDIATA DE CACHE E TELAS
     // ==========================================
+    const syncAllQualityData = async () => {
+        setSelectedStockHuIds([]);
+        setSelectedEventIds([]);
+
+        queryClient.invalidateQueries({
+            predicate: (q) => {
+                const key = String(q.queryKey?.[0] || '');
+                return (
+                    key.startsWith('/api/inventory') ||
+                    key.startsWith('quality') ||
+                    key === 'topology-occupancy'
+                );
+            }
+        });
+
+        await Promise.all([
+            canViewStockForQuality ? refetchStock() : Promise.resolve(),
+            canViewQuality ? refetchEvents() : Promise.resolve(),
+            (canViewQuality || canHoldQuality) ? refetchReasons() : Promise.resolve()
+        ]);
+    };
+
+    // ==========================================
+    // AÇÕES DE SELEÇÃO E FILTROS: ABA ESTOQUE
+    // ==========================================
+    const handleStockStatusChange = (nextStatus) => {
+        setStockQuality(nextStatus);
+        if (nextStatus === 'Available') {
+            setStockReasonId('ALL');
+        }
+        setSelectedStockHuIds([]);
+        setStockPage(1);
+    };
+
+    const handleStockReasonChange = (nextReasonId) => {
+        setStockReasonId(nextReasonId);
+        if (nextReasonId !== 'ALL' && stockQuality === 'Available') {
+            setStockQuality('BLOCKED_ONLY');
+        }
+        setSelectedStockHuIds([]);
+        setStockPage(1);
+    };
+
     const toggleSelectAllStock = (checked) => {
         setSelectedStockHuIds(checked ? stockHus.map(h => h.id) : []);
     };
@@ -153,17 +234,10 @@ export default function QualidadePage() {
         setSelectedStockHuIds(prev => checked ? [...prev, id] : prev.filter(i => i !== id));
     };
 
-    const openStockHoldModal = (statusValue) => {
+    const openStockHoldModal = () => {
         if (!canHoldQuality) return;
-        if (selectedStockHuIds.length === 0) return toast.warning('Selecione HUs para bloquear.');
-        setHoldTargetStatus(statusValue);
+        if (selectedStockHuIds.length === 0) return toast.warning('Selecione ao menos uma HU para reter.');
         setIsHoldModalOpen(true);
-    };
-
-    const handleStockRefresh = () => {
-        queryClient.invalidateQueries({ queryKey: ['/api/inventory'] });
-        if (canViewQuality) refetchEvents();
-        setSelectedStockHuIds([]);
     };
 
     // ==========================================
@@ -178,19 +252,12 @@ export default function QualidadePage() {
         setSelectedEventIds(prev => checked ? [...prev, id] : prev.filter(i => i !== id));
     };
 
-    const handleEventsRefresh = () => {
-        if (canViewQuality) refetchEvents();
-        queryClient.invalidateQueries({ queryKey: ['/api/inventory'] });
-        setSelectedEventIds([]);
-    };
-
     const openProntuarioDetalhado = (ev) => {
         if (!canViewQuality) return;
         setPreloadedEventToView(ev);
         setViewEventDetailsId(ev.handlingUnitId);
     };
 
-    // RENDERIZAÇÃO DE STATUS
     const renderQualityBadge = (status) => {
         switch (status) {
             case 'Available':
@@ -207,6 +274,7 @@ export default function QualidadePage() {
     };
 
     const canSelectStockRows = canHoldQuality || canReleaseQuality;
+    const stockColSpan = 5 + (canSelectStockRows ? 1 : 0) + (canViewQuality ? 1 : 0);
 
     return (
         <div className="flex flex-col space-y-5 h-full">
@@ -254,8 +322,10 @@ export default function QualidadePage() {
                                 <Card className="bg-white border-slate-200 shadow-sm">
                                     <CardContent className="p-4 flex items-center justify-between">
                                         <div>
-                                            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Livre (Total)</p>
-                                            <p className="text-xl font-bold font-mono text-emerald-700 mt-0.5">Livre</p>
+                                            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">HUs Livres</p>
+                                            <p className="text-xl font-bold font-mono text-emerald-700 mt-0.5">
+                                                {(eventsMetrics.availableHusCount ?? 0).toLocaleString('pt-BR')}
+                                            </p>
                                         </div>
                                         <ShieldCheck size={24} className="text-emerald-200" />
                                     </CardContent>
@@ -291,19 +361,20 @@ export default function QualidadePage() {
 
                             {/* BARRA DE FERRAMENTAS DO ESTOQUE */}
                             <div className="bg-white border border-slate-200/80 rounded-xl p-3 shadow-xs shrink-0 flex flex-wrap items-center justify-between gap-3">
-                                <div className="flex flex-wrap items-center gap-3 flex-1">
-                                    <div className="relative flex-1 min-w-[200px]">
+                                <div className="flex flex-wrap items-center gap-2.5 flex-1">
+                                    <div className="relative flex-1 min-w-[180px]">
                                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                                         <Input
-                                            placeholder="Buscar LPN..."
+                                            placeholder="Buscar LPN, SKU ou Lote..."
                                             value={stockLpn}
                                             onChange={(e) => { setStockLpn(e.target.value); setStockPage(1); }}
                                             className="pl-9 bg-slate-50 border-slate-200 h-9 text-xs"
                                         />
                                     </div>
+
                                     {canViewCustomers && (
                                         <div className="w-[180px]">
-                                            <Select value={stockCustomer} onValueChange={(v) => { setStockCustomer(v); setStockPage(1); }}>
+                                            <Select value={stockCustomer} onValueChange={(v) => { setStockCustomer(v); setSelectedStockHuIds([]); setStockPage(1); }}>
                                                 <SelectTrigger className="bg-slate-50 border-slate-200 h-9 text-xs">
                                                     <SelectValue placeholder="Depositante" />
                                                 </SelectTrigger>
@@ -316,22 +387,40 @@ export default function QualidadePage() {
                                             </Select>
                                         </div>
                                     )}
-                                    <div className="w-[180px]">
-                                        <Select value={stockQuality} onValueChange={(v) => { setStockQuality(v); setStockPage(1); }}>
+
+                                    <div className="w-[195px]">
+                                        <Select value={stockQuality} onValueChange={handleStockStatusChange}>
                                             <SelectTrigger className="bg-slate-50 border-slate-200 h-9 text-xs">
-                                                <SelectValue placeholder="Filtro de Qualidade" />
+                                                <SelectValue placeholder="Status das HUs" />
                                             </SelectTrigger>
                                             <SelectContent>
-                                                <SelectItem value="BLOCKED_ONLY">Apenas Retidos</SelectItem>
-                                                <SelectItem value="ALL">Todos os Status</SelectItem>
-                                                <SelectItem value="Quarantine">Quarentena</SelectItem>
-                                                <SelectItem value="Damaged">Avariado</SelectItem>
-                                                <SelectItem value="Virtual_Shortage">Falta Virtual</SelectItem>
-                                                <SelectItem value="Available">Livre / Liberado</SelectItem>
+                                                <SelectItem value="ALL">Todas as HUs</SelectItem>
+                                                <SelectItem value="BLOCKED_ONLY">Apenas Retidas (Todas)</SelectItem>
+                                                <SelectItem value="Quarantine">Retidas: Quarentena</SelectItem>
+                                                <SelectItem value="Damaged">Retidas: Avaria Física</SelectItem>
+                                                <SelectItem value="Virtual_Shortage">Retidas: Falta Virtual</SelectItem>
+                                                <SelectItem value="Available">Apenas Livres</SelectItem>
                                             </SelectContent>
                                         </Select>
                                     </div>
-                                    <Button variant="ghost" size="sm" onClick={handleStockRefresh} className="h-9 text-slate-500">
+
+                                    <div className="w-[210px]">
+                                        <Select value={stockReasonId} onValueChange={handleStockReasonChange}>
+                                            <SelectTrigger className="bg-slate-50 border-slate-200 h-9 text-xs">
+                                                <SelectValue placeholder="Motivo Específico" />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="ALL">Todos os Motivos</SelectItem>
+                                                {reasons.map(r => (
+                                                    <SelectItem key={r.id} value={r.id} className="text-xs">
+                                                        {r.code} — {r.description}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+
+                                    <Button variant="ghost" size="sm" onClick={syncAllQualityData} className="h-9 text-slate-500">
                                         <RefreshCw size={14} className={`mr-1.5 ${isStockFetching ? 'animate-spin' : ''}`} /> Atualizar
                                     </Button>
                                 </div>
@@ -352,20 +441,15 @@ export default function QualidadePage() {
                                             <Badge className="bg-slate-900 text-white px-3 h-9 flex items-center rounded-md font-bold text-xs">
                                                 {selectedStockHuIds.length} selecionado(s)
                                             </Badge>
-                                            {canReleaseQuality && (
+                                            {canReleaseQuality && hasBlockedSelectedInStock && (
                                                 <Button onClick={() => setIsReleaseFromStockModalOpen(true)} className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold h-9 text-xs">
                                                     <ShieldCheck size={14} className="mr-1.5" /> Liberar Lote
                                                 </Button>
                                             )}
                                             {canHoldQuality && (
-                                                <>
-                                                    <Button onClick={() => openStockHoldModal('2')} className="bg-amber-600 hover:bg-amber-700 text-white font-bold h-9 text-xs">
-                                                        <Lock size={14} className="mr-1.5" /> Reter (Quarentena)
-                                                    </Button>
-                                                    <Button onClick={() => openStockHoldModal('3')} className="bg-rose-600 hover:bg-rose-700 text-white font-bold h-9 text-xs">
-                                                        <AlertTriangle size={14} className="mr-1.5" /> Reter (Avaria)
-                                                    </Button>
-                                                </>
+                                                <Button onClick={openStockHoldModal} className="bg-rose-600 hover:bg-rose-700 text-white font-bold h-9 text-xs">
+                                                    <Lock size={14} className="mr-1.5" /> Reter / Bloquear
+                                                </Button>
                                             )}
                                         </div>
                                     )}
@@ -381,7 +465,7 @@ export default function QualidadePage() {
                                                 {canSelectStockRows && (
                                                     <TableHead className="w-12 text-center">
                                                         <Checkbox
-                                                            checked={stockHus.length > 0 && selectedStockHuIds.length === stockHus.length}
+                                                            checked={stockHus.length > 0 && stockHus.every(h => selectedStockHuIds.includes(h.id))}
                                                             onCheckedChange={toggleSelectAllStock}
                                                         />
                                                     </TableHead>
@@ -390,15 +474,15 @@ export default function QualidadePage() {
                                                 <TableHead>Depositante / SKU</TableHead>
                                                 <TableHead>Endereço</TableHead>
                                                 <TableHead className="text-right">Qtd Física</TableHead>
-                                                <TableHead>Status de Qualidade</TableHead>
+                                                <TableHead>Status, Motivo & Responsável</TableHead>
                                                 {canViewQuality && <TableHead className="text-right">Ação Rápida</TableHead>}
                                             </TableRow>
                                         </TableHeader>
                                         <TableBody>
                                             {isStockLoading ? (
-                                                <TableRow><TableCell colSpan={7} className="h-32 text-center"><Loader2 className="h-6 w-6 animate-spin text-rose-600 mx-auto" /></TableCell></TableRow>
+                                                <TableRow><TableCell colSpan={stockColSpan} className="h-32 text-center"><Loader2 className="h-6 w-6 animate-spin text-rose-600 mx-auto" /></TableCell></TableRow>
                                             ) : stockHus.length === 0 ? (
-                                                <TableRow><TableCell colSpan={7} className="h-32 text-center text-slate-500 text-xs italic">Nenhum palete/volume encontrado com os filtros selecionados.</TableCell></TableRow>
+                                                <TableRow><TableCell colSpan={stockColSpan} className="h-32 text-center text-slate-500 text-xs italic">Nenhum palete/volume encontrado com os filtros selecionados.</TableCell></TableRow>
                                             ) : stockHus.map((h) => {
                                                 const isSelected = selectedStockHuIds.includes(h.id);
                                                 const isBlocked = h.qualityStatus !== 'Available';
@@ -420,7 +504,7 @@ export default function QualidadePage() {
                                                         </TableCell>
                                                         <TableCell>
                                                             <span className="font-semibold text-slate-800 block">{h.productSku}</span>
-                                                            <span className="text-[10px] text-slate-500 truncate block max-w-[200px]" title={h.customerName}>{h.customerName}</span>
+                                                            <span className="text-[10px] text-slate-500 truncate block max-w-[220px]" title={h.customerName}>{h.customerName}</span>
                                                         </TableCell>
                                                         <TableCell>
                                                             <Badge variant="outline" className="bg-slate-50 font-mono text-slate-700 gap-1 text-[10px]">
@@ -432,14 +516,33 @@ export default function QualidadePage() {
                                                             {Number(h.currentQuantity).toLocaleString('pt-BR')} {h.unit}
                                                         </TableCell>
                                                         <TableCell>
-                                                            {renderQualityBadge(h.qualityStatus)}
+                                                            <div className="space-y-0.5">
+                                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                                    {renderQualityBadge(h.qualityStatus)}
+                                                                    {h.activeHoldReasonCode && (
+                                                                        <Badge
+                                                                            variant="outline"
+                                                                            className="bg-white border-slate-200 text-slate-700 font-mono text-[10px]"
+                                                                            title={h.activeHoldReasonDescription || h.activeHoldReasonCode}
+                                                                        >
+                                                                            {h.activeHoldReasonCode}
+                                                                        </Badge>
+                                                                    )}
+                                                                </div>
+                                                                {h.activeHeldByUserName && (
+                                                                    <span className="text-[10px] text-slate-500 flex items-center gap-1">
+                                                                        <User size={10} className="text-slate-400" />
+                                                                        Retido por <strong className="text-slate-700">{h.activeHeldByUserName}</strong>
+                                                                    </span>
+                                                                )}
+                                                            </div>
                                                         </TableCell>
                                                         {canViewQuality && (
                                                             <TableCell className="text-right">
                                                                 <Button
                                                                     variant="outline"
                                                                     size="sm"
-                                                                    onClick={() => openProntuarioDetalhado({ handlingUnitId: h.id, lpn: h.lpn, productSku: h.productSku })}
+                                                                    onClick={() => openProntuarioDetalhado({ handlingUnitId: h.id, lpn: h.lpn, productSku: h.productSku, qualityStatus: h.qualityStatus })}
                                                                     className="h-7 text-[10px] border-slate-200 text-slate-700 bg-white"
                                                                 >
                                                                     Ver Prontuário
@@ -472,8 +575,8 @@ export default function QualidadePage() {
                         <div className="h-full flex flex-col space-y-4 animate-in fade-in slide-in-from-bottom-2 duration-300">
 
                             <div className="bg-white border border-slate-200/80 rounded-xl p-3 shadow-xs shrink-0 flex flex-wrap items-center justify-between gap-3">
-                                <div className="flex flex-wrap items-center gap-3 flex-1">
-                                    <div className="w-[160px]">
+                                <div className="flex flex-wrap items-center gap-2.5 flex-1">
+                                    <div className="w-[165px]">
                                         <Select value={eventsStatus} onValueChange={(v) => { setEventsStatus(v); setEventsPage(1); }}>
                                             <SelectTrigger className="bg-slate-50 border-slate-200 h-9 text-xs">
                                                 <SelectValue />
@@ -485,10 +588,25 @@ export default function QualidadePage() {
                                             </SelectContent>
                                         </Select>
                                     </div>
-                                    <div className="relative flex-1 min-w-[200px]">
+                                    <div className="w-[195px]">
+                                        <Select value={eventsReasonId} onValueChange={(v) => { setEventsReasonId(v); setEventsPage(1); }}>
+                                            <SelectTrigger className="bg-slate-50 border-slate-200 h-9 text-xs">
+                                                <SelectValue placeholder="Motivo" />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="ALL">Todos os Motivos</SelectItem>
+                                                {reasons.map(r => (
+                                                    <SelectItem key={r.id} value={r.id} className="text-xs">
+                                                        {r.code} — {r.description}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                    <div className="relative flex-1 min-w-[180px]">
                                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                                         <Input
-                                            placeholder="Buscar LPN, SKU, motivo, laudo..."
+                                            placeholder="Buscar LPN, SKU, motivo ou responsável..."
                                             value={eventsSearch}
                                             onChange={(e) => { setEventsSearch(e.target.value); setEventsPage(1); }}
                                             className="pl-9 bg-slate-50 border-slate-200 h-9 text-xs"
@@ -498,7 +616,7 @@ export default function QualidadePage() {
                                         <DatePicker date={eventsStartDate} setDate={(d) => { setEventsStartDate(d); setEventsPage(1); }} placeholder="Data Inicial" />
                                         <DatePicker date={eventsEndDate} setDate={(d) => { setEventsEndDate(d); setEventsPage(1); }} placeholder="Data Final" />
                                     </div>
-                                    <Button variant="ghost" size="sm" onClick={handleEventsRefresh} className="h-9 text-slate-500">
+                                    <Button variant="ghost" size="sm" onClick={syncAllQualityData} className="h-9 text-slate-500">
                                         <RefreshCw size={14} className={`mr-1.5 ${isEventsFetching ? 'animate-spin' : ''}`} /> Atualizar
                                     </Button>
                                 </div>
@@ -532,10 +650,10 @@ export default function QualidadePage() {
                                                 )}
                                                 <TableHead className="w-14 text-center">Fotos</TableHead>
                                                 <TableHead>LPN / Produto</TableHead>
-                                                <TableHead>Data Bloqueio</TableHead>
+                                                <TableHead>Bloqueio & Responsável</TableHead>
                                                 <TableHead>Motivo Retenção</TableHead>
                                                 <TableHead>Duração</TableHead>
-                                                <TableHead>Status / Liberação</TableHead>
+                                                <TableHead>Status & Liberação</TableHead>
                                                 <TableHead className="text-right">Ação</TableHead>
                                             </TableRow>
                                         </TableHeader>
@@ -571,11 +689,17 @@ export default function QualidadePage() {
                                                             <span className="font-bold font-mono text-slate-900 block">{ev.lpn}</span>
                                                             <span className="text-[10px] font-semibold text-slate-600">{ev.productSku}</span>
                                                         </TableCell>
-                                                        <TableCell className="font-mono text-[11px] text-slate-700">
-                                                            {formatDate(ev.createdAt)}
+                                                        <TableCell>
+                                                            <span className="font-mono text-[11px] text-slate-700 block">
+                                                                {formatDate(ev.createdAt)}
+                                                            </span>
+                                                            <span className="text-[10px] text-slate-500 flex items-center gap-1 mt-0.5">
+                                                                <User size={10} className="text-rose-500" />
+                                                                <strong className="text-slate-700">{ev.heldByUserName || 'Não registrado'}</strong>
+                                                            </span>
                                                         </TableCell>
                                                         <TableCell>
-                                                            <span className="font-semibold text-rose-700 block">{ev.holdReasonCode}</span>
+                                                            <span className="font-semibold text-rose-700 font-mono block">{ev.holdReasonCode}</span>
                                                             <span className="text-[10px] text-slate-500 block max-w-[200px] truncate" title={ev.holdNotes}>{ev.holdNotes}</span>
                                                         </TableCell>
                                                         <TableCell className="font-mono text-[11px] text-slate-500">
@@ -587,9 +711,17 @@ export default function QualidadePage() {
                                                         </TableCell>
                                                         <TableCell>
                                                             {ev.isResolved ? (
-                                                                <div className="flex flex-col">
-                                                                    <Badge className="bg-emerald-100 text-emerald-800 border-emerald-200 text-[10px] w-fit mb-0.5">Liberado</Badge>
-                                                                    <span className="text-[9px] text-slate-500">Por {ev.releaseReasonCode}</span>
+                                                                <div className="space-y-0.5">
+                                                                    <div className="flex items-center gap-1">
+                                                                        <Badge className="bg-emerald-100 text-emerald-800 border-emerald-200 text-[10px] w-fit">Liberado</Badge>
+                                                                        {ev.releaseReasonCode && (
+                                                                            <span className="font-mono text-[9px] text-slate-500">({ev.releaseReasonCode})</span>
+                                                                        )}
+                                                                    </div>
+                                                                    <span className="text-[10px] text-emerald-800 flex items-center gap-1">
+                                                                        <User size={10} className="text-emerald-600" />
+                                                                        <strong>{ev.releasedByUserName || 'Não registrado'}</strong>
+                                                                    </span>
                                                                 </div>
                                                             ) : (
                                                                 <Badge className="bg-rose-100 text-rose-800 border-rose-200 text-[10px]">Bloqueado</Badge>
@@ -629,7 +761,7 @@ export default function QualidadePage() {
                     {/* ============================================================== */}
                     {currentTab === 'motivos' && canViewQuality && (
                         <div className="h-full animate-in fade-in slide-in-from-bottom-2 duration-300">
-                            <QualityReasonsTab onReasonsChanged={handleStockRefresh} />
+                            <QualityReasonsTab onReasonsChanged={syncAllQualityData} />
                         </div>
                     )}
                 </div>
@@ -642,14 +774,14 @@ export default function QualidadePage() {
                         open={isHoldModalOpen}
                         onOpenChange={setIsHoldModalOpen}
                         hus={selectedStockHusObj}
-                        defaultStatus={holdTargetStatus}
-                        onSuccess={handleStockRefresh}
+                        defaultStatus="2"
+                        onSuccess={syncAllQualityData}
                     />
 
                     <BulkHoldModal
                         open={isBulkHoldModalOpen}
                         onOpenChange={setIsBulkHoldModalOpen}
-                        onSuccess={handleStockRefresh}
+                        onSuccess={syncAllQualityData}
                     />
                 </>
             )}
@@ -660,14 +792,14 @@ export default function QualidadePage() {
                         open={isReleaseFromStockModalOpen}
                         onOpenChange={setIsReleaseFromStockModalOpen}
                         hus={selectedStockHusObj}
-                        onSuccess={handleStockRefresh}
+                        onSuccess={syncAllQualityData}
                     />
 
                     <ReleaseQualityModal
                         open={isReleaseFromEventsModalOpen}
                         onOpenChange={setIsReleaseFromEventsModalOpen}
                         events={selectedEventsObj}
-                        onSuccess={handleEventsRefresh}
+                        onSuccess={syncAllQualityData}
                     />
                 </>
             )}
@@ -679,8 +811,13 @@ export default function QualidadePage() {
                     handlingUnitId={viewEventDetailsId}
                     initialEvent={preloadedEventToView}
                     onRequestRelease={canReleaseQuality ? (args) => {
-                        setSelectedEventIds(args.events.map(e => e.id));
-                        setIsReleaseFromEventsModalOpen(true);
+                        if (args.events && args.events.length > 0) {
+                            setSelectedEventIds(args.events.map(e => e.id));
+                            setIsReleaseFromEventsModalOpen(true);
+                        } else if (args.hu) {
+                            setSelectedStockHuIds([args.hu.id]);
+                            setIsReleaseFromStockModalOpen(true);
+                        }
                     } : undefined}
                 />
             )}

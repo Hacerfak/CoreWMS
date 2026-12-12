@@ -14,4 +14,5 @@ export type GetApiYardAppointmentsParams = {
   type?: YardAppointmentType;
   search?: string;
   customerId?: string;
+  includeActive?: boolean;
 };

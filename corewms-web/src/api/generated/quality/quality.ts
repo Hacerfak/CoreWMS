@@ -29,12 +29,17 @@ import type {
   DeleteQualityEventsByHandlingUnitsCommand,
   GetApiQualityEventsParams,
   GetApiQualityReasonsParams,
+  GetApiQualityStockParams,
   HoldHandlingUnitCommand,
   ReleaseHandlingUnitCommand,
   UpdateQualityReasonCommand
 } from '../model';
 
 import { customInstance } from '../../orval-mutator';
+
+type AwaitedInput<T> = PromiseLike<T> | T;
+
+      type Awaited<O> = O extends AwaitedInput<infer T> ? T : never;
 
 
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
@@ -277,6 +282,92 @@ export function useGetApiQualityImagesImageId<TData = Awaited<ReturnType<typeof 
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetApiQualityImagesImageIdQueryOptions(imageId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getApiQualityStock = (
+    params?: GetApiQualityStockParams,
+ options?: SecondParameter<typeof customInstance>,signal?: AbortSignal
+) => {
+
+
+      return customInstance<void>(
+      {url: `/api/quality/stock`, method: 'GET',
+        params, signal
+    },
+      options);
+    }
+
+
+
+
+export const getGetApiQualityStockQueryKey = (params?: GetApiQualityStockParams,) => {
+    return [
+    `/api/quality/stock`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetApiQualityStockQueryOptions = <TData = Awaited<ReturnType<typeof getApiQualityStock>>, TError = unknown>(params?: GetApiQualityStockParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiQualityStock>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiQualityStockQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiQualityStock>>> = ({ signal }) => getApiQualityStock(params, requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiQualityStock>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiQualityStockQueryResult = NonNullable<Awaited<ReturnType<typeof getApiQualityStock>>>
+export type GetApiQualityStockQueryError = unknown
+
+
+export function useGetApiQualityStock<TData = Awaited<ReturnType<typeof getApiQualityStock>>, TError = unknown>(
+ params: undefined |  GetApiQualityStockParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiQualityStock>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiQualityStock>>,
+          TError,
+          Awaited<ReturnType<typeof getApiQualityStock>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiQualityStock<TData = Awaited<ReturnType<typeof getApiQualityStock>>, TError = unknown>(
+ params?: GetApiQualityStockParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiQualityStock>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiQualityStock>>,
+          TError,
+          Awaited<ReturnType<typeof getApiQualityStock>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiQualityStock<TData = Awaited<ReturnType<typeof getApiQualityStock>>, TError = unknown>(
+ params?: GetApiQualityStockParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiQualityStock>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiQualityStock<TData = Awaited<ReturnType<typeof getApiQualityStock>>, TError = unknown>(
+ params?: GetApiQualityStockParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiQualityStock>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiQualityStockQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

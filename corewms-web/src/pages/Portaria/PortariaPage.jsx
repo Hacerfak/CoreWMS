@@ -31,19 +31,40 @@ import AgendaTab from './Tabs/AgendaTab';
 import NovoAgendamentoModal from './NovoAgendamentoModal';
 import VincularAgendamentoModal from './VincularAgendamentoModal';
 
+const createTodayDate = () => new Date();
+
+const formatLocalYmd = (dateObj) => {
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${dateObj.getFullYear()}-${pad(dateObj.getMonth() + 1)}-${pad(dateObj.getDate())}`;
+};
+
+const isSameCalendarDay = (d1, d2) => {
+    if (!(d1 instanceof Date) || !(d2 instanceof Date)) return false;
+    if (isNaN(d1.getTime()) || isNaN(d2.getTime())) return false;
+    return (
+        d1.getFullYear() === d2.getFullYear() &&
+        d1.getMonth() === d2.getMonth() &&
+        d1.getDate() === d2.getDate()
+    );
+};
+
 export default function PortariaPage() {
     const canViewYard = useHasPermission('yard:view');
     const canOperateYard = useHasPermission('yard:operate');
     const canScheduleOrManageYard = useHasPermission(['yard:schedule', 'yard:manage']);
     const canManageYard = useHasPermission('yard:manage');
 
+    const [todayBase, setTodayBase] = useState(createTodayDate);
     const [currentTab, setCurrentTab] = useState('operacao');
     const [appointments, setAppointments] = useState([]);
     const [isLoading, setIsLoading] = useState(canViewYard);
     const [refreshTick, setRefreshTick] = useState(0);
 
-    // Filtros de Agenda (padrão Date estrito)
-    const [filterDate, setFilterDate] = useState(() => new Date());
+    // Data do Dashboard Operacional (sempre explícita, padrão Hoje)
+    const [operacaoDate, setOperacaoDate] = useState(createTodayDate);
+
+    // Filtros independentes da aba Agenda & Histórico
+    const [filterDate, setFilterDate] = useState(createTodayDate);
     const [filterStatus, setFilterStatus] = useState('ALL');
     const [filterType, setFilterType] = useState('ALL');
     const [searchTerm, setSearchTerm] = useState('');
@@ -64,11 +85,35 @@ export default function PortariaPage() {
     const [selectedDockId, setSelectedDockId] = useState('');
     const [docks, setDocks] = useState([]);
 
+    const isOperacaoToday = isSameCalendarDay(operacaoDate, todayBase);
+
     const triggerReload = () => {
         if (!canViewYard) return;
-        setAppliedSearch(searchTerm);
+        setTodayBase(createTodayDate());
+        if (currentTab === 'agenda') {
+            setAppliedSearch(searchTerm);
+        }
         setIsLoading(true);
         setRefreshTick(t => t + 1);
+    };
+
+    const handleTabChange = (nextTab) => {
+        setCurrentTab(nextTab);
+        if (canViewYard) setIsLoading(true);
+    };
+
+    const handleOperacaoDateChange = (newDate) => {
+        const now = createTodayDate();
+        setTodayBase(now);
+        setOperacaoDate(newDate instanceof Date && !isNaN(newDate.getTime()) ? newDate : now);
+        if (canViewYard) setIsLoading(true);
+    };
+
+    const handleResetOperacaoToday = () => {
+        const now = createTodayDate();
+        setTodayBase(now);
+        setOperacaoDate(now);
+        if (canViewYard) setIsLoading(true);
     };
 
     const handleFilterDateChange = (newDate) => {
@@ -92,16 +137,25 @@ export default function PortariaPage() {
         let isMounted = true;
         const params = new URLSearchParams();
 
-        if (filterDate instanceof Date && !isNaN(filterDate.getTime())) {
-            const pad = (n) => String(n).padStart(2, '0');
-            const dStr = `${filterDate.getFullYear()}-${pad(filterDate.getMonth() + 1)}-${pad(filterDate.getDate())}`;
-            params.append('startDate', dStr);
-            params.append('endDate', dStr);
+        if (currentTab === 'operacao') {
+            if (operacaoDate instanceof Date && !isNaN(operacaoDate.getTime())) {
+                const dStr = formatLocalYmd(operacaoDate);
+                params.append('startDate', dStr);
+                params.append('endDate', dStr);
+            }
+            if (isOperacaoToday) {
+                params.append('includeActive', 'true');
+            }
+        } else {
+            if (filterDate instanceof Date && !isNaN(filterDate.getTime())) {
+                const dStr = formatLocalYmd(filterDate);
+                params.append('startDate', dStr);
+                params.append('endDate', dStr);
+            }
+            if (filterStatus !== 'ALL') params.append('status', filterStatus);
+            if (filterType !== 'ALL') params.append('type', filterType);
+            if (appliedSearch) params.append('search', appliedSearch);
         }
-
-        if (filterStatus !== 'ALL') params.append('status', filterStatus);
-        if (filterType !== 'ALL') params.append('type', filterType);
-        if (appliedSearch) params.append('search', appliedSearch);
 
         customInstance({
             url: `/api/yard/appointments?${params.toString()}`,
@@ -120,7 +174,7 @@ export default function PortariaPage() {
         return () => {
             isMounted = false;
         };
-    }, [filterDate, filterStatus, filterType, appliedSearch, canViewYard, refreshTick]);
+    }, [currentTab, operacaoDate, isOperacaoToday, filterDate, filterStatus, filterType, appliedSearch, canViewYard, refreshTick]);
 
     useEffect(() => {
         if (!canOperateYard) return;
@@ -242,7 +296,7 @@ export default function PortariaPage() {
                 <div className="flex items-center gap-2">
                     {canViewYard && (
                         <Button variant="outline" size="sm" onClick={triggerReload} className="h-9 bg-white border-slate-200 text-slate-700 text-xs font-semibold shadow-xs">
-                            <RefreshCw size={14} className="mr-1.5" /> Atualizar
+                            <RefreshCw size={14} className={`mr-1.5 ${isLoading ? 'animate-spin' : ''}`} /> Atualizar
                         </Button>
                     )}
                     {canScheduleOrManageYard && (
@@ -260,7 +314,7 @@ export default function PortariaPage() {
             </div>
 
             {/* ABAS PADRÃO ESTOQUE */}
-            <Tabs value={currentTab} onValueChange={setCurrentTab} className="flex-1 flex flex-col min-h-0 animate-in fade-in duration-300">
+            <Tabs value={currentTab} onValueChange={handleTabChange} className="flex-1 flex flex-col min-h-0 animate-in fade-in duration-300">
                 <div className="bg-white border border-slate-200/60 rounded-xl p-1 w-fit shadow-xs shrink-0">
                     <TabsList className="bg-transparent h-10 gap-1">
                         <TabsTrigger value="operacao" className="data-[state=active]:bg-slate-100 data-[state=active]:text-slate-900 px-4 text-xs font-semibold">
@@ -277,6 +331,10 @@ export default function PortariaPage() {
                         <div className="h-full animate-in fade-in slide-in-from-bottom-2 duration-300">
                             <OperacaoTab
                                 appointments={appointments}
+                                operacaoDate={operacaoDate}
+                                setOperacaoDate={handleOperacaoDateChange}
+                                isToday={isOperacaoToday}
+                                onResetToday={handleResetOperacaoToday}
                                 checkinCode={checkinCode}
                                 setCheckinCode={setCheckinCode}
                                 isCheckingIn={isCheckingIn}

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -51,7 +52,6 @@ public class GetInboundOrderByIdHandler : IRequestHandler<GetInboundOrderByIdQue
         if (order == null)
             return Results.NotFound(new { Message = "Ordem de recebimento não encontrada." });
 
-        // Procura o agendamento de pátio vinculado
         var yardApp = await _db.YardAppointments
             .AsNoTracking()
             .Include(y => y.DockLocation)
@@ -81,14 +81,13 @@ public class GetInboundOrderByIdHandler : IRequestHandler<GetInboundOrderByIdQue
                 yardApp.ScheduledDate,
                 yardApp.ArrivedAt,
                 yardApp.DockedAt,
-                yardApp.DepartedAt, // <-- Repasse do horário de saída
+                yardApp.DepartedAt,
                 yardApp.ArrivedAt.HasValue ? (int)((yardApp.DepartedAt ?? DateTime.UtcNow) - yardApp.ArrivedAt.Value).TotalMinutes : null,
                 yardApp.DockLocationId,
                 yardApp.DockLocation?.FullPath
             );
         }
 
-        // 1. Busca os nomes dos operadores que possuem itens em conferência nesta ordem
         var lockedUserIds = order.Items
             .Where(i => i.LockedByUserId.HasValue)
             .Select(i => i.LockedByUserId!.Value)
@@ -102,7 +101,6 @@ public class GetInboundOrderByIdHandler : IRequestHandler<GetInboundOrderByIdQue
                 .ToDictionaryAsync(u => u.Id, u => u.Name, ct)
             : new Dictionary<Guid, string>();
 
-        // 2. Projeta os DTOs com o nome do operador
         var itemDtos = order.Items.OrderBy(i => i.LineNumber).Select(i => new InboundOrderItemDto(
             i.Id,
             i.ProductId,
@@ -119,7 +117,15 @@ public class GetInboundOrderByIdHandler : IRequestHandler<GetInboundOrderByIdQue
             i.DockLocation != null ? i.DockLocation.FullPath : null,
             i.ExpectedBatch,
             i.ExpectedManufactureDate,
-            i.ExpectedExpirationDate
+            i.ExpectedExpirationDate,
+            i.Product?.TracksBatch ?? false,
+            i.Product?.StrictBatch ?? false,
+            i.Product?.TracksManufacture ?? false,
+            i.Product?.StrictManufacture ?? false,
+            i.Product?.TracksExpiration ?? false,
+            i.Product?.StrictExpiration ?? false,
+            i.Product?.TracksSerial ?? false,
+            i.Product?.StrictSerial ?? false
         )).ToList();
 
         var dto = new InboundOrderDetailsDto(
@@ -138,7 +144,8 @@ public class GetInboundOrderByIdHandler : IRequestHandler<GetInboundOrderByIdQue
             order.SefazManifestDate,
             order.SefazManifestJustification,
             itemDtos,
-            yardDto
+            yardDto,
+            order.Customer?.RequiresBlindInbound ?? false
         );
 
         return Results.Ok(dto);
@@ -153,6 +160,6 @@ public static class GetInboundOrderByIdEndpoints
             await mediator.Send(new GetInboundOrderByIdQuery(id)))
            .WithTags("Inbound")
            .RequireAuthorization()
-           .RequirePermission(Permissions.Inbound.View);
+           .RequirePermission(Permissions.Inbound.View, Permissions.Inbound.Receive);
     }
 }

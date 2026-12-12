@@ -10,6 +10,8 @@ public interface ITenantProvider
 {
     Guid GetCompanyId();
     Guid? TryGetCompanyId();
+    Guid? TryGetUserId();
+    string GetUserName();
     bool IsPartnerUser();
     List<Guid> GetAllowedCustomerIds();
 }
@@ -52,6 +54,38 @@ public class TenantProvider : ITenantProvider
         return companyId;
     }
 
+    public Guid? TryGetUserId()
+    {
+        var userIdClaim = _httpContextAccessor.HttpContext?.User?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        return Guid.TryParse(userIdClaim, out var userId) ? userId : null;
+    }
+
+    public string GetUserName()
+    {
+        var nameClaim = _httpContextAccessor.HttpContext?.User?.FindFirst(ClaimTypes.Name)?.Value;
+        if (!string.IsNullOrWhiteSpace(nameClaim))
+        {
+            return nameClaim.Trim();
+        }
+
+        var userId = TryGetUserId();
+        if (userId.HasValue)
+        {
+            var dbName = _db.Users
+                .AsNoTracking()
+                .Where(u => u.Id == userId.Value)
+                .Select(u => u.Name)
+                .FirstOrDefault();
+
+            if (!string.IsNullOrWhiteSpace(dbName))
+            {
+                return dbName.Trim();
+            }
+        }
+
+        return "Sistema";
+    }
+
     public bool IsPartnerUser()
     {
         return GetAllowedCustomerIds().Count > 0;
@@ -59,17 +93,14 @@ public class TenantProvider : ITenantProvider
 
     public List<Guid> GetAllowedCustomerIds()
     {
-        var user = _httpContextAccessor.HttpContext?.User;
-        var userIdClaim = user?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-
-        if (string.IsNullOrEmpty(userIdClaim) || !Guid.TryParse(userIdClaim, out var userId))
+        var userId = TryGetUserId();
+        if (!userId.HasValue)
         {
             return new List<Guid>();
         }
 
         var companyId = TryGetCompanyId();
-        // 1. Chave de cache isolada por Usuário + Empresa
-        var cacheKey = $"user_customers:{userId}:{companyId}";
+        var cacheKey = $"user_customers:{userId.Value}:{companyId}";
 
         return _cache.GetOrCreate(cacheKey, entry =>
         {
@@ -77,9 +108,8 @@ public class TenantProvider : ITenantProvider
 
             var query = _db.UserCustomers
                 .AsNoTracking()
-                .Where(uc => uc.UserId == userId);
+                .Where(uc => uc.UserId == userId.Value);
 
-            // 2. Garante que só retorna depositantes pertencentes à Empresa ativa
             if (companyId.HasValue)
             {
                 query = query.Where(uc => uc.Customer.CompanyId == companyId.Value);

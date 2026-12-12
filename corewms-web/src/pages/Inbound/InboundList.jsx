@@ -22,7 +22,7 @@ export default function InboundList() {
     const navigate = useNavigate();
     const queryClient = useQueryClient();
 
-    const canViewInbound = useHasPermission('inbound:view');
+    const canAccessInboundList = useHasPermission(['inbound:view', 'inbound:receive']);
     const canImportInbound = useHasPermission('inbound:import');
     const canReviewInbound = useHasPermission('inbound:review');
     const canReceiveInbound = useHasPermission('inbound:receive');
@@ -64,7 +64,7 @@ export default function InboundList() {
     };
 
     const { data: apiResponse, isLoading, isFetching } = useGetApiInbound(queryParams, {
-        query: { enabled: canViewInbound }
+        query: { enabled: canAccessInboundList }
     });
     const inbounds = apiResponse?.items || (Array.isArray(apiResponse) ? apiResponse : []);
     const totalCount = apiResponse?.totalCount || 0;
@@ -93,11 +93,11 @@ export default function InboundList() {
     const { mutate: deleteOrder, isPending: isDeleting } = useDeleteApiInboundId({
         mutation: {
             onSuccess: () => {
-                toast.success('Registo da NF-e removido com sucesso.');
+                toast.success('Registro da NF-e removido com sucesso.');
                 queryClient.invalidateQueries({ queryKey: ['/api/inbound'] });
                 setOrderToDelete(null);
             },
-            onError: (err) => toast.error(err.response?.data?.message || 'Erro ao excluir o registo.')
+            onError: (err) => toast.error(err.response?.data?.message || 'Erro ao excluir o registro.')
         }
     });
 
@@ -258,7 +258,7 @@ export default function InboundList() {
                                         <TableCell className="text-right space-x-1">
                                             <div className="inline-flex items-center gap-1">
                                                 {/* Botão Ver Detalhes - Disponível em qualquer status ativo */}
-                                                {canViewInbound && order.status !== 'Canceled' && (
+                                                {canAccessInboundList && order.status !== 'Canceled' && (
                                                     <Button
                                                         size="sm"
                                                         variant="outline"
@@ -303,7 +303,7 @@ export default function InboundList() {
                                                 )}
 
                                                 {/* 4. Finalizado: Acesso direto às HUs geradas */}
-                                                {canViewInbound && order.status === 'Completed' && (
+                                                {canAccessInboundList && order.status === 'Completed' && (
                                                     <Button
                                                         size="sm"
                                                         variant="outline"
@@ -391,9 +391,9 @@ export default function InboundList() {
                 <AlertDialog open={!!orderToDelete} onOpenChange={(open) => !open && setOrderToDelete(null)}>
                     <AlertDialogContent>
                         <AlertDialogHeader>
-                            <AlertDialogTitle>Excluir Registo da NF-e?</AlertDialogTitle>
+                            <AlertDialogTitle>Excluir Registro da NF-e?</AlertDialogTitle>
                             <AlertDialogDescription>
-                                Deseja excluir definitivamente o registo desta nota cancelada? Esta ação não afetará os cadastros de Clientes ou Produtos existentes.
+                                Deseja excluir definitivamente o registro desta nota cancelada? Esta ação não afetará os cadastros de Clientes ou Produtos existentes.
                             </AlertDialogDescription>
                         </AlertDialogHeader>
                         <AlertDialogFooter>

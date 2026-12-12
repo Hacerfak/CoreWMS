@@ -2,9 +2,10 @@ import { useHasPermission } from '@/hooks/useHasPermission';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
+import { DatePicker } from '@/components/ui/date-picker';
 import {
     Calendar, Clock, MapPin, Loader2, User, Warehouse, LogIn, LogOut,
-    Search, CheckCircle, Link2, Timer
+    Search, CheckCircle, Link2, Timer, RotateCcw
 } from 'lucide-react';
 
 const getDurationMinutes = (start, end) => {
@@ -25,6 +26,10 @@ const formatDuration = (minutes) => {
 
 export default function OperacaoTab({
     appointments = [],
+    operacaoDate,
+    setOperacaoDate,
+    isToday = true,
+    onResetToday,
     checkinCode,
     setCheckinCode,
     isCheckingIn,
@@ -41,17 +46,49 @@ export default function OperacaoTab({
     const inDockList = appointments.filter(a => a.status === 3 || a.status === 'InDock');
     const finishedList = appointments.filter(a => a.status === 4 || a.status === 'Finished');
 
+    const dayLabel = isToday ? 'Hoje' : 'na Data';
+
     return (
         <div className="flex flex-col space-y-4 h-full overflow-y-auto pr-1 pb-6">
-            {/* ENTRADA RÁPIDA (CHECK-IN) */}
-            {canOperateYard && (
-                <div className="bg-white border border-slate-200/60 rounded-xl p-3.5 shadow-xs shrink-0">
+            {/* BARRA SUPERIOR: DATA OPERACIONAL EXPLÍCITA + ENTRADA RÁPIDA (CHECK-IN) */}
+            <div className="bg-white border border-slate-200/60 rounded-xl p-3.5 shadow-xs shrink-0 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                    <span className="text-[11px] font-bold uppercase text-slate-600 font-mono flex items-center gap-1.5">
+                        <Calendar size={14} className="text-orange-600" />
+                        Data Operacional:
+                    </span>
+                    <div className="w-44">
+                        <DatePicker
+                            date={operacaoDate}
+                            setDate={setOperacaoDate}
+                            placeholder="DD/MM/AAAA"
+                            className="h-9"
+                        />
+                    </div>
+                    {isToday ? (
+                        <Badge className="bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-mono font-bold">
+                            Hoje (00:00 às 23:59)
+                        </Badge>
+                    ) : (
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={onResetToday}
+                            className="h-9 text-xs border-orange-200 text-orange-700 hover:bg-orange-50 font-semibold"
+                        >
+                            <RotateCcw size={12} className="mr-1.5" /> Voltar para Hoje
+                        </Button>
+                    )}
+                </div>
+
+                {canOperateYard && (
                     <form
                         onSubmit={(e) => {
                             e.preventDefault();
                             handleCheckin(checkinCode);
                         }}
-                        className="flex flex-col sm:flex-row items-center gap-3"
+                        className="flex flex-col sm:flex-row items-center gap-2.5 flex-1 lg:max-w-2xl"
                     >
                         <div className="relative flex-1 w-full">
                             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
@@ -65,20 +102,20 @@ export default function OperacaoTab({
                         <Button
                             type="submit"
                             disabled={isCheckingIn || !checkinCode}
-                            className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold h-9 px-5 shrink-0 shadow-xs text-xs"
+                            className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold h-9 px-5 shrink-0 shadow-xs text-xs w-full sm:w-auto"
                         >
                             {isCheckingIn ? <Loader2 className="h-4 w-4 animate-spin mr-1.5" /> : <LogIn className="h-4 w-4 mr-1.5" />}
                             Registrar Entrada (Check-in)
                         </Button>
                     </form>
-                </div>
-            )}
+                )}
+            </div>
 
             {/* KPIS */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 shrink-0">
                 <div className="bg-white border border-slate-200/80 rounded-xl p-3.5 shadow-2xs flex items-center justify-between">
                     <div>
-                        <span className="text-[10px] text-slate-400 font-bold uppercase block tracking-wider">Agendados Hoje</span>
+                        <span className="text-[10px] text-slate-400 font-bold uppercase block tracking-wider">Agendados {dayLabel}</span>
                         <span className="text-xl font-bold font-mono text-slate-900 mt-0.5 block">{scheduledList.length}</span>
                     </div>
                     <div className="p-2.5 bg-slate-50 text-slate-600 border border-slate-200/60 rounded-lg shrink-0">
@@ -108,7 +145,7 @@ export default function OperacaoTab({
 
                 <div className="bg-white border border-slate-200/80 rounded-xl p-3.5 shadow-2xs flex items-center justify-between">
                     <div>
-                        <span className="text-[10px] text-slate-400 font-bold uppercase block tracking-wider">Finalizados Hoje</span>
+                        <span className="text-[10px] text-slate-400 font-bold uppercase block tracking-wider">Finalizados {dayLabel}</span>
                         <span className="text-xl font-bold font-mono text-emerald-700 mt-0.5 block">{finishedList.length}</span>
                     </div>
                     <div className="p-2.5 bg-emerald-50 text-emerald-700 border border-emerald-200/60 rounded-lg shrink-0">
@@ -121,18 +158,18 @@ export default function OperacaoTab({
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
                 {/* COLUNA 1: ENTRADA E ESPERA */}
                 <div className="space-y-4">
-                    {/* 1. AGENDADOS PARA HOJE */}
+                    {/* 1. AGENDADOS */}
                     <div className="bg-white border border-slate-200/60 rounded-xl shadow-xs overflow-hidden flex flex-col">
                         <div className="p-3.5 border-b border-slate-100 bg-slate-50/50 flex items-center justify-between shrink-0">
                             <span className="text-xs font-bold text-slate-800 uppercase flex items-center gap-2">
-                                <Calendar size={15} className="text-slate-500" /> Agendados Hoje ({scheduledList.length})
+                                <Calendar size={15} className="text-slate-500" /> Agendados {dayLabel} ({scheduledList.length})
                             </span>
                             <Badge variant="outline" className="text-[10px] bg-white font-medium">Previstos</Badge>
                         </div>
                         <div className="p-3.5 space-y-3 min-h-[140px] max-h-[460px] overflow-y-auto">
                             {scheduledList.length === 0 ? (
                                 <div className="py-8 text-center text-xs text-slate-400 italic">
-                                    Nenhum agendamento pendente para hoje.
+                                    Nenhum agendamento pendente {isToday ? 'para hoje' : 'nesta data'}.
                                 </div>
                             ) : (
                                 scheduledList.map(a => (
@@ -357,18 +394,18 @@ export default function OperacaoTab({
                         </div>
                     </div>
 
-                    {/* 4. FINALIZADOS HOJE */}
+                    {/* 4. FINALIZADOS */}
                     <div className="bg-white border border-slate-200/60 rounded-xl shadow-xs overflow-hidden flex flex-col">
                         <div className="p-3.5 border-b border-slate-100 bg-slate-50/60 flex items-center justify-between shrink-0">
                             <span className="text-xs font-bold text-emerald-900 uppercase flex items-center gap-2">
-                                <CheckCircle size={15} className="text-emerald-600" /> Finalizados Hoje ({finishedList.length})
+                                <CheckCircle size={15} className="text-emerald-600" /> Finalizados {dayLabel} ({finishedList.length})
                             </span>
                             <Badge className="bg-emerald-100 text-emerald-900 border-emerald-200 text-[10px] font-medium">Liberados</Badge>
                         </div>
                         <div className="p-3.5 space-y-3 min-h-[140px] max-h-[460px] overflow-y-auto">
                             {finishedList.length === 0 ? (
                                 <div className="py-8 text-center text-xs text-slate-400 italic">
-                                    Nenhum veículo finalizado ainda hoje.
+                                    Nenhum veículo finalizado {isToday ? 'ainda hoje' : 'nesta data'}.
                                 </div>
                             ) : (
                                 finishedList.map(a => {

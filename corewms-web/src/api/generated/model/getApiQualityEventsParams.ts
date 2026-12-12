@@ -8,6 +8,7 @@
 export type GetApiQualityEventsParams = {
   customerId?: string;
   handlingUnitId?: string;
+  reasonId?: string;
   isResolved?: boolean;
   search?: string;
   startDate?: string;

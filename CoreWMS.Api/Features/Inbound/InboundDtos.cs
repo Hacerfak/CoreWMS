@@ -19,7 +19,7 @@ public record ReceiveVolumeDto(
     Guid? QualityReasonId,
     string? QualityNotes,
     List<Quality.QualityImageDto>? QualityImages,
-    Guid? BillingServiceId = null // <-- Identificador do serviço vinculado a este grupo de volumes
+    Guid? BillingServiceId = null
 );
 
 public record InboundOrderDto(
@@ -53,7 +53,15 @@ public record InboundOrderItemDto(
     string? DockLocationPath,
     string? ExpectedBatch,
     DateTime? ExpectedManufactureDate,
-    DateTime? ExpectedExpirationDate
+    DateTime? ExpectedExpirationDate,
+    bool TracksBatch = false,
+    bool StrictBatch = false,
+    bool TracksManufacture = false,
+    bool StrictManufacture = false,
+    bool TracksExpiration = false,
+    bool StrictExpiration = false,
+    bool TracksSerial = false,
+    bool StrictSerial = false
 );
 
 public record InboundYardAppointmentDetailDto(
@@ -91,5 +99,6 @@ public record InboundOrderDetailsDto(
     DateTime? SefazManifestDate,
     string? SefazManifestJustification,
     List<InboundOrderItemDto> Items,
-    InboundYardAppointmentDetailDto? YardAppointment = null
+    InboundYardAppointmentDetailDto? YardAppointment = null,
+    bool RequiresBlindInbound = false
 );

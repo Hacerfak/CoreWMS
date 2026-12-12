@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using CoreWMS.Api.Features.Identity.Constants;
 using CoreWMS.Api.Features.Inbound.Import;
@@ -76,7 +77,12 @@ public class CreateYardAppointmentFromXmlHandler : IRequestHandler<CreateYardApp
             ? request.VehiclePlateState.Trim().ToUpper()
             : (parsedNfe.VehiclePlateState ?? "RS");
 
-        DateTime schedule = request.ScheduledDate ?? DateTime.UtcNow;
+        DateTime schedule = request.ScheduledDate.HasValue
+            ? (request.ScheduledDate.Value.Kind == DateTimeKind.Utc
+                ? request.ScheduledDate.Value
+                : request.ScheduledDate.Value.ToUniversalTime())
+            : DateTime.UtcNow;
+
         Guid? dockLocationId = isPartner ? null : request.DockLocationId;
 
         Guid? createdInboundId = null;
@@ -214,7 +220,14 @@ public static class CreateYardAppointmentFromXmlEndpoints
             await file.CopyToAsync(ms);
 
             var type = int.TryParse(form["type"], out var tVal) ? (YardAppointmentType)tVal : YardAppointmentType.Inbound;
-            var scheduledDate = DateTime.TryParse(form["scheduledDate"], out var dtVal) ? dtVal : (DateTime?)null;
+            var scheduledDate = DateTime.TryParse(
+                form["scheduledDate"],
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal,
+                out var dtVal)
+                ? DateTime.SpecifyKind(dtVal, DateTimeKind.Utc)
+                : (DateTime?)null;
+
             var driverName = form["driverName"].ToString();
             var driverCpf = form["driverCpf"].ToString();
             var vehiclePlate = form["vehiclePlate"].ToString();

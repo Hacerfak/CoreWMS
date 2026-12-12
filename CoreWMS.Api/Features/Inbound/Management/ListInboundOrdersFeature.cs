@@ -97,6 +97,6 @@ public static class ListInboundOrdersEndpoints
         app.MapGet("/api/inbound", async ([AsParameters] ListInboundOrdersQuery query, IMediator mediator) => await mediator.Send(query))
            .WithTags("Inbound")
            .RequireAuthorization()
-           .RequirePermission(Permissions.Inbound.View);
+           .RequirePermission(Permissions.Inbound.View, Permissions.Inbound.Receive);
     }
 }

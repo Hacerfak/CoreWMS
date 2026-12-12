@@ -7,9 +7,6 @@ import {
     usePostApiInboundReceiveCheckout,
     usePostApiInboundReceiveOrderItemIdRelease
 } from '@/api/generated/inbound/inbound';
-import { useGetApiProductsId } from '@/api/generated/products/products';
-import { useGetApiBillingServices } from '@/api/generated/billing/billing';
-import { useGetApiCustomers } from '@/api/generated/customers/customers';
 import { useHasPermission } from '@/hooks/useHasPermission';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -49,22 +46,6 @@ const toUtcMidnightIso = (dateVal) => {
 };
 
 const normalizeCode = (val) => String(val || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
-
-const isQualityLocation = (loc) => {
-    const roleVal = loc?.storageTypeRole ?? loc?.role;
-    if (Number(roleVal) === 3 || String(roleVal).toLowerCase() === 'quality') return true;
-    const typeName = String(loc?.storageTypeName || '').toLowerCase();
-    return typeName.includes('qualidade') || typeName.includes('quarentena') || typeName.includes('avaria');
-};
-
-const isStorageLocation = (loc) => {
-    if (!loc || loc.isActive === false) return false;
-    const roleVal = loc?.storageTypeRole ?? loc?.role;
-    if (Number(roleVal) === 2 || String(roleVal).toLowerCase() === 'dock') return false;
-    if (Number(roleVal) === 4 || String(roleVal).toLowerCase() === 'virtual') return false;
-    if (isQualityLocation(loc)) return false;
-    return true;
-};
 
 function SearchableLocationSelect({
     value,
@@ -170,10 +151,7 @@ export default function ConferenciaItemPage() {
     const queryClient = useQueryClient();
 
     const canReceiveInbound = useHasPermission('inbound:receive');
-    const canViewCustomers = useHasPermission('customers:view');
-    const canViewProducts = useHasPermission('products:view');
-    const canViewBillingServices = useHasPermission(['billing:manage', 'billing:view']);
-    const canManagePrinting = useHasPermission('printing:manage');
+    const canPrintHus = useHasPermission(['inbound:receive', 'printing:manage']);
 
     const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
 
@@ -182,18 +160,7 @@ export default function ConferenciaItemPage() {
     });
     const item = order?.items?.find(i => i.id === itemId);
     const baseUnit = item?.unit || 'UN';
-
-    const { data: customersResponse } = useGetApiCustomers(
-        { PageSize: 500 },
-        { query: { enabled: Boolean(order?.customerId && canViewCustomers) } }
-    );
-    const customersList = customersResponse?.items || (Array.isArray(customersResponse) ? customersResponse : []);
-    const customerDetail = customersList.find(c => c.id === order?.customerId);
-    const isBlindInbound = Boolean(customerDetail?.requiresBlindInbound);
-
-    const { data: productDetail } = useGetApiProductsId(item?.productId, {
-        query: { enabled: Boolean(item?.productId && canViewProducts) }
-    });
+    const isBlindInbound = Boolean(order?.requiresBlindInbound);
 
     const { data: availablePackagings = [], isLoading: isLoadingPackagings } = useQuery({
         queryKey: ['product-packagings', item?.productId],
@@ -202,24 +169,31 @@ export default function ConferenciaItemPage() {
                 url: `/api/products/${item.productId}/packagings`,
                 method: 'GET'
             });
-            return res || [];
+            return Array.isArray(res) ? res : (res?.items || []);
         },
         enabled: Boolean(item?.productId && canReceiveInbound)
     });
 
-    const { data: billingServicesResponse } = useGetApiBillingServices({
-        query: { enabled: canViewBillingServices }
+    const { data: billingServicesResponse } = useQuery({
+        queryKey: ['/api/billing/services'],
+        queryFn: () => customInstance({ url: '/api/billing/services', method: 'GET' }),
+        enabled: Boolean(canReceiveInbound)
     });
-    const billingServices = Array.isArray(billingServicesResponse) ? billingServicesResponse : (billingServicesResponse?.items || []);
+    const billingServices = useMemo(() => {
+        const list = Array.isArray(billingServicesResponse)
+            ? billingServicesResponse
+            : (billingServicesResponse?.items || []);
+        return list.filter(s => s.isActive !== false);
+    }, [billingServicesResponse]);
 
-    const tracksBatch = Boolean(productDetail?.tracksBatch);
-    const strictBatch = Boolean(productDetail?.strictBatch);
-    const tracksExpiration = Boolean(productDetail?.tracksExpiration);
-    const strictExpiration = Boolean(productDetail?.strictExpiration);
-    const tracksManufacture = Boolean(productDetail?.tracksManufacture);
-    const strictManufacture = Boolean(productDetail?.strictManufacture);
-    const tracksSerial = Boolean(productDetail?.tracksSerial);
-    const strictSerial = Boolean(productDetail?.strictSerial);
+    const tracksBatch = Boolean(item?.tracksBatch);
+    const strictBatch = Boolean(item?.strictBatch);
+    const tracksExpiration = Boolean(item?.tracksExpiration);
+    const strictExpiration = Boolean(item?.strictExpiration);
+    const tracksManufacture = Boolean(item?.tracksManufacture);
+    const strictManufacture = Boolean(item?.strictManufacture);
+    const tracksSerial = Boolean(item?.tracksSerial);
+    const strictSerial = Boolean(item?.strictSerial);
 
     const [selectedBillingServiceId, setSelectedBillingServiceId] = useState('');
 
@@ -241,49 +215,33 @@ export default function ConferenciaItemPage() {
     const [stagedVolumes, setStagedVolumes] = useState([]);
     const [generatedHusResult, setGeneratedHusResult] = useState(null);
 
-    const { data: allDirectLocations = [], isLoading: isLoadingLocations } = useQuery({
-        queryKey: ['direct-allocation-locations'],
+    const { data: storageLocations = [], isLoading: isLoadingStorageLocations } = useQuery({
+        queryKey: ['/api/topology/locations/storage'],
         queryFn: async () => {
-            const warehousesRes = await customInstance({
-                url: '/api/topology/warehouses',
-                method: 'GET'
-            });
-            const warehouses = Array.isArray(warehousesRes) ? warehousesRes : (warehousesRes?.items || []);
-
-            const zonesNested = await Promise.all(
-                warehouses.map(async (w) => {
-                    const zRes = await customInstance({
-                        url: `/api/topology/zones/${w.id}`,
-                        method: 'GET'
-                    });
-                    return Array.isArray(zRes) ? zRes : (zRes?.items || []);
-                })
-            );
-            const zones = zonesNested.flat();
-
-            const locationsNested = await Promise.all(
-                zones.map(async (z) => {
-                    const lRes = await customInstance({
-                        url: `/api/topology/locations/${z.id}`,
-                        method: 'GET'
-                    });
-                    return Array.isArray(lRes) ? lRes : (lRes?.items || []);
-                })
-            );
-
-            return locationsNested.flat().filter(loc => loc && loc.isActive !== false);
+            const res = await customInstance({ url: '/api/topology/locations/storage', method: 'GET' });
+            return Array.isArray(res) ? res : (res?.items || []);
         },
         enabled: Boolean(canReceiveInbound),
         staleTime: 60000
     });
 
-    const requiresQualityRole = volumeConfig.qualityStatus === '2' || volumeConfig.qualityStatus === '3' || volumeConfig.qualityStatus === '4';
+    const { data: qualityLocations = [], isLoading: isLoadingQualityLocations } = useQuery({
+        queryKey: ['/api/topology/locations/quality'],
+        queryFn: async () => {
+            const res = await customInstance({ url: '/api/topology/locations/quality', method: 'GET' });
+            return Array.isArray(res) ? res : (res?.items || []);
+        },
+        enabled: Boolean(canReceiveInbound),
+        staleTime: 60000
+    });
 
-    const filteredDirectLocations = useMemo(() => {
-        return allDirectLocations.filter(loc =>
-            requiresQualityRole ? isQualityLocation(loc) : isStorageLocation(loc)
-        );
-    }, [allDirectLocations, requiresQualityRole]);
+    const requiresQualityRole =
+        volumeConfig.qualityStatus === '2' ||
+        volumeConfig.qualityStatus === '3' ||
+        volumeConfig.qualityStatus === '4';
+
+    const filteredDirectLocations = requiresQualityRole ? qualityLocations : storageLocations;
+    const isLoadingLocations = requiresQualityRole ? isLoadingQualityLocations : isLoadingStorageLocations;
 
     const effectiveBatch = tracksBatch
         ? (volumeConfig.batch !== undefined ? volumeConfig.batch : (item?.expectedBatch || ''))
@@ -316,16 +274,18 @@ export default function ConferenciaItemPage() {
     const handleQualityChange = (newQuality) => {
         if (!canReceiveInbound) return;
         const nextIsQuality = newQuality === '2' || newQuality === '3' || newQuality === '4';
+        const targetPool = nextIsQuality ? qualityLocations : storageLocations;
+
         setVolumeConfig(prev => {
-            const currentLocObj = allDirectLocations.find(l => l.id === prev.targetLocationId);
-            const currentIsQuality = currentLocObj ? isQualityLocation(currentLocObj) : false;
-            const shouldResetLocation = prev.targetLocationId && (nextIsQuality !== currentIsQuality);
+            const existsInNextPool = prev.targetLocationId
+                ? targetPool.some(l => l.id === prev.targetLocationId)
+                : true;
 
             return {
                 ...prev,
                 qualityStatus: newQuality,
-                targetLocationId: shouldResetLocation ? '' : prev.targetLocationId,
-                targetLocationPath: shouldResetLocation ? '' : prev.targetLocationPath
+                targetLocationId: existsInNextPool ? prev.targetLocationId : '',
+                targetLocationPath: existsInNextPool ? prev.targetLocationPath : ''
             };
         });
     };
@@ -346,12 +306,20 @@ export default function ConferenciaItemPage() {
         }));
     };
 
+    const invalidateInboundCaches = () => {
+        queryClient.invalidateQueries({
+            predicate: (q) => {
+                const key = String(q.queryKey?.[0] || '');
+                return key.startsWith('/api/inbound') || key.startsWith('/api/inventory');
+            }
+        });
+    };
+
     const { mutate: releaseItem, isPending: isReleasing } = usePostApiInboundReceiveOrderItemIdRelease({
         mutation: {
             onSuccess: () => {
                 toast.success('Recebimento pausado e liberado com sucesso.');
-                queryClient.invalidateQueries({ queryKey: [`/api/inbound/${orderId}`] });
-                queryClient.invalidateQueries({ queryKey: ['/api/inbound'] });
+                invalidateInboundCaches();
                 navigate(`/inbound/operacao/${orderId}`);
             },
             onError: (err) => toast.error(err.response?.data?.message || 'Erro ao pausar/liberar item.')
@@ -362,8 +330,7 @@ export default function ConferenciaItemPage() {
         mutation: {
             onSuccess: (res) => {
                 toast.success('Checkout realizado e HUs geradas com sucesso!');
-                queryClient.invalidateQueries({ queryKey: [`/api/inbound/${orderId}`] });
-                queryClient.invalidateQueries({ queryKey: ['/api/inventory'] });
+                invalidateInboundCaches();
                 if (res?.husGenerated) {
                     setGeneratedHusResult(res.husGenerated);
                 } else {
@@ -376,7 +343,7 @@ export default function ConferenciaItemPage() {
 
     const handleImageUpload = (e) => {
         if (!canReceiveInbound) return;
-        const files = Array.from(e.target.files);
+        const files = Array.from(e.target.files || []);
         files.forEach(file => {
             const reader = new FileReader();
             reader.onloadend = () => {
@@ -387,6 +354,7 @@ export default function ConferenciaItemPage() {
             };
             reader.readAsDataURL(file);
         });
+        e.target.value = '';
     };
 
     const removeImage = (idx) => {
@@ -629,7 +597,7 @@ export default function ConferenciaItemPage() {
                         <Button variant="outline" onClick={() => navigate(`/inbound/operacao/${orderId}`)}>
                             Voltar à Operação
                         </Button>
-                        {canManagePrinting && (
+                        {canPrintHus && (
                             <Button onClick={() => setIsPrintModalOpen(true)} className="bg-slate-900 text-white">
                                 <Printer className="w-4 h-4 mr-2" /> Imprimir Etiquetas HUs
                             </Button>
@@ -994,7 +962,7 @@ export default function ConferenciaItemPage() {
                 </div>
             )}
 
-            {isPrintModalOpen && generatedHusResult && canManagePrinting && (
+            {isPrintModalOpen && generatedHusResult && canPrintHus && (
                 <PrintHuModal
                     open={isPrintModalOpen}
                     onOpenChange={setIsPrintModalOpen}

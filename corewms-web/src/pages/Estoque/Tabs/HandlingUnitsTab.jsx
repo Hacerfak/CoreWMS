@@ -158,7 +158,7 @@ export default function HandlingUnitsTab({ appliedFilters = {}, filterVersion = 
     const canManageInventory = useHasPermission('inventory:manage');
     const canMoveInventory = useHasPermission(['inventory:move', 'inventory:manage']);
     const canHoldQuality = useHasPermission('quality:hold');
-    const canRollbackInbound = useHasPermission(['inbound:receive', 'inventory:manage']);
+    const canRollbackInbound = useHasPermission('inventory:manage');
     const canPrintLabels = useHasPermission(['print:execute', 'inbound:receive', 'inventory:manage']);
 
     const [visibleColumns, setVisibleColumns] = useState({

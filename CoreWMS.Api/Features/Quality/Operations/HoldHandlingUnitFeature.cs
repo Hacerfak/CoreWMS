@@ -53,6 +53,8 @@ public class HoldHandlingUnitHandler : IRequestHandler<HoldHandlingUnitCommand, 
     public async Task<IResult> Handle(HoldHandlingUnitCommand request, CancellationToken ct)
     {
         var companyId = _tenant.GetCompanyId();
+        var currentUserId = _tenant.TryGetUserId();
+        var currentUserName = _tenant.GetUserName();
 
         var query = _db.HandlingUnits
             .Include(h => h.CurrentLocation)
@@ -90,6 +92,7 @@ public class HoldHandlingUnitHandler : IRequestHandler<HoldHandlingUnitCommand, 
 
         int updatedCount = 0;
         var kardexMovements = new List<RecordKardexMovementItemDto>();
+        var cleanNotes = request.Notes.Trim();
 
         foreach (var hu in hus)
         {
@@ -98,8 +101,15 @@ public class HoldHandlingUnitHandler : IRequestHandler<HoldHandlingUnitCommand, 
             var oldQualityStatus = hu.QualityStatus;
             var balance = balances.FirstOrDefault(b => b.ProductId == hu.ProductId && b.CustomerId == hu.CustomerId);
 
-            // 2. Cria o Prontuário de Qualidade (QualityEvent)
-            var qualityEvent = new QualityEvent(companyId, hu.Id, hu.CurrentLocationId, request.ReasonId, request.Notes);
+            // 2. Cria o Prontuário de Qualidade com auditoria de quem bloqueou
+            var qualityEvent = new QualityEvent(
+                companyId,
+                hu.Id,
+                hu.CurrentLocationId,
+                request.ReasonId,
+                cleanNotes,
+                currentUserId,
+                currentUserName);
 
             foreach (var (fileName, filePath, size) in processedImages)
             {
@@ -129,7 +139,7 @@ public class HoldHandlingUnitHandler : IRequestHandler<HoldHandlingUnitCommand, 
                     QuantityChange: 0m,
                     BalanceAfter: hu.CurrentQuantity,
                     SourceDocumentId: hu.ReceiptDocumentId,
-                    SourceDocumentNumber: $"TRANSPORTE DE AVARIA/QUARENTENA PARA POSIÇÃO {request.QualityLocationId}",
+                    SourceDocumentNumber: Truncate($"TRANSPORTE DE AVARIA/QUARENTENA PARA POSIÇÃO {request.QualityLocationId}", 100),
                     CompanyId: companyId
                 ));
             }
@@ -144,7 +154,7 @@ public class HoldHandlingUnitHandler : IRequestHandler<HoldHandlingUnitCommand, 
                 QuantityChange: 0m,
                 BalanceAfter: hu.CurrentQuantity,
                 SourceDocumentId: hu.ReceiptDocumentId,
-                SourceDocumentNumber: $"REGISTRO DE BLOQUEIO ({oldQualityStatus} -> {request.NewStatus}): {request.Notes}",
+                SourceDocumentNumber: Truncate($"BLOQUEIO ({oldQualityStatus}->{request.NewStatus}) [{currentUserName}]: {cleanNotes}", 100),
                 CompanyId: companyId
             ));
 
@@ -160,7 +170,6 @@ public class HoldHandlingUnitHandler : IRequestHandler<HoldHandlingUnitCommand, 
             return Results.Conflict(new { Message = "Conflito de concorrência ao registrar a avaria/bloqueio. Tente novamente." });
         }
 
-        // DELEGAÇÃO VIA MEDIATR: Gravação segura em lote no Kardex
         if (kardexMovements.Any())
         {
             await _mediator.Send(new RecordBatchKardexMovementsCommand(kardexMovements), ct);
@@ -168,6 +177,9 @@ public class HoldHandlingUnitHandler : IRequestHandler<HoldHandlingUnitCommand, 
 
         return Results.Ok(new { Message = $"{updatedCount} HU(s) atualizada(s) para o status '{request.NewStatus}'." });
     }
+
+    private static string Truncate(string value, int maxLength)
+        => value.Length <= maxLength ? value : value[..maxLength];
 }
 
 public static class HoldHandlingUnitEndpoints

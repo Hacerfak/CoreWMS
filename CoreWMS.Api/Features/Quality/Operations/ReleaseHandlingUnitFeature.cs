@@ -37,6 +37,8 @@ public class ReleaseHandlingUnitHandler : IRequestHandler<ReleaseHandlingUnitCom
     public async Task<IResult> Handle(ReleaseHandlingUnitCommand request, CancellationToken ct)
     {
         var companyId = _tenant.GetCompanyId();
+        var currentUserId = _tenant.TryGetUserId();
+        var currentUserName = _tenant.GetUserName();
 
         var qEvent = await _db.QualityEvents
             .Include(q => q.HandlingUnit)
@@ -49,14 +51,24 @@ public class ReleaseHandlingUnitHandler : IRequestHandler<ReleaseHandlingUnitCom
             return Results.Forbid();
 
         var hu = qEvent.HandlingUnit;
-        var balance = await _db.InventoryBalances.FirstOrDefaultAsync(b => b.ProductId == hu.ProductId && b.CompanyId == companyId, ct);
+        var balance = await _db.InventoryBalances
+            .FirstOrDefaultAsync(b => b.ProductId == hu.ProductId && b.CustomerId == hu.CustomerId && b.CompanyId == companyId, ct);
 
-        // 1. Resolve o Evento
-        qEvent.Resolve(request.ReasonId, request.Notes);
+        var oldQualityStatus = hu.QualityStatus;
+        var cleanNotes = request.Notes.Trim();
+
+        // 1. Resolve o Evento registrando o usuário responsável
+        qEvent.Resolve(request.ReasonId, cleanNotes, currentUserId, currentUserName);
 
         // 2. Devolve para o Saldo Disponível
-        hu.ChangeQuality(QualityStatus.Available);
-        balance?.ReleaseFromQuarantine(hu.CurrentQuantity);
+        if (oldQualityStatus != QualityStatus.Available)
+        {
+            hu.ChangeQuality(QualityStatus.Available);
+            if (hu.Status != HuStatus.Received && balance != null)
+            {
+                balance.ChangeQualityForStored(hu.CurrentQuantity, oldQualityStatus, QualityStatus.Available);
+            }
+        }
 
         var kardexMovements = new List<RecordKardexMovementItemDto>();
 
@@ -74,7 +86,7 @@ public class ReleaseHandlingUnitHandler : IRequestHandler<ReleaseHandlingUnitCom
                 QuantityChange: 0m,
                 BalanceAfter: hu.CurrentQuantity,
                 SourceDocumentId: hu.ReceiptDocumentId,
-                SourceDocumentNumber: $"DEVOLUÇÃO APÓS INSPEÇÃO PARA POSIÇÃO {qEvent.OriginalLocationId.Value}",
+                SourceDocumentNumber: Truncate($"DEVOLUÇÃO APÓS INSPEÇÃO PARA POSIÇÃO {qEvent.OriginalLocationId.Value}", 100),
                 CompanyId: companyId
             ));
         }
@@ -89,7 +101,7 @@ public class ReleaseHandlingUnitHandler : IRequestHandler<ReleaseHandlingUnitCom
             QuantityChange: 0m,
             BalanceAfter: hu.CurrentQuantity,
             SourceDocumentId: hu.ReceiptDocumentId,
-            SourceDocumentNumber: $"LIBERAÇÃO DE QUALIDADE: {request.Notes}",
+            SourceDocumentNumber: Truncate($"LIBERAÇÃO [{currentUserName}]: {cleanNotes}", 100),
             CompanyId: companyId
         ));
 
@@ -102,7 +114,6 @@ public class ReleaseHandlingUnitHandler : IRequestHandler<ReleaseHandlingUnitCom
             return Results.Conflict(new { Message = "Conflito de concorrência." });
         }
 
-        // DELEGAÇÃO VIA MEDIATR: Gravação segura em lote no Kardex
         if (kardexMovements.Any())
         {
             await _mediator.Send(new RecordBatchKardexMovementsCommand(kardexMovements), ct);
@@ -110,6 +121,9 @@ public class ReleaseHandlingUnitHandler : IRequestHandler<ReleaseHandlingUnitCom
 
         return Results.NoContent();
     }
+
+    private static string Truncate(string value, int maxLength)
+        => value.Length <= maxLength ? value : value[..maxLength];
 }
 
 public static class ReleaseHandlingUnitEndpoints

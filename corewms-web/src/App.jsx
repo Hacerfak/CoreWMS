@@ -218,8 +218,10 @@ export default function App() {
               </Route>
 
               {/* INBOUND (RECEBIMENTO) */}
-              <Route element={<PermissionGuard requiredPermission="inbound:view" />}>
+              <Route element={<PermissionGuard requiredPermission={['inbound:view', 'inbound:receive']} />}>
                 <Route path="/inbound" element={<InboundList />} />
+                <Route path="/inbound/operacao/:id" element={<InboundOperacaoPage />} />
+                <Route path="/inbound/operacao/:id/hus" element={<InboundOrderHusPage />} />
               </Route>
 
               <Route element={<PermissionGuard requiredPermission="inbound:review" />}>
@@ -228,9 +230,7 @@ export default function App() {
               </Route>
 
               <Route element={<PermissionGuard requiredPermission="inbound:receive" />}>
-                <Route path="/inbound/operacao/:id" element={<InboundOperacaoPage />} />
                 <Route path="/inbound/operacao/:orderId/item/:itemId" element={<ConferenciaItemPage />} />
-                <Route path="/inbound/operacao/:id/hus" element={<InboundOrderHusPage />} />
               </Route>
 
               <Route element={<PermissionGuard requiredPermission="inventory:move" />}>

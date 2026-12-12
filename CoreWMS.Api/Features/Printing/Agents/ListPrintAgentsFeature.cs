@@ -40,7 +40,6 @@ public static class ListPrintAgentsEndpoints
     {
         app.MapGet("/api/printing/agents", async (IMediator mediator) => await mediator.Send(new ListAgentsQuery()))
            .WithTags("Printing")
-           .RequireAuthorization()
-           .RequirePermission(Permissions.Printing.Manage);
+           .RequireAuthorization();
     }
 }

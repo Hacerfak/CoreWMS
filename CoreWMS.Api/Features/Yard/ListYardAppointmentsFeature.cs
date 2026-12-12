@@ -13,11 +13,14 @@ public record ListYardAppointmentsQuery(
     YardAppointmentStatus? Status,
     YardAppointmentType? Type,
     string? SearchTerm,
-    Guid? CustomerId = null
+    Guid? CustomerId = null,
+    bool IncludeActive = false
 ) : IRequest<IResult>;
 
 public class ListYardAppointmentsHandler : IRequestHandler<ListYardAppointmentsQuery, IResult>
 {
+    private static readonly TimeZoneInfo BrasiliaTimeZone = GetBrasiliaTimeZone();
+
     private readonly ApplicationDbContext _db;
     private readonly ITenantProvider _tenant;
 
@@ -60,16 +63,47 @@ public class ListYardAppointmentsHandler : IRequestHandler<ListYardAppointmentsQ
             );
         }
 
+        DateTime? startUtc = null;
+        DateTime? endUtc = null;
+
         if (request.StartDate.HasValue)
         {
-            var startUtc = request.StartDate.Value.Date.ToUniversalTime();
-            query = query.Where(y => y.ScheduledDate >= startUtc);
+            var d = request.StartDate.Value;
+            var startLocal = new DateTime(d.Year, d.Month, d.Day, 0, 0, 0, DateTimeKind.Unspecified);
+            startUtc = TimeZoneInfo.ConvertTimeToUtc(startLocal, BrasiliaTimeZone);
         }
 
         if (request.EndDate.HasValue)
         {
-            var endUtc = request.EndDate.Value.Date.AddDays(1).AddTicks(-1).ToUniversalTime();
-            query = query.Where(y => y.ScheduledDate <= endUtc);
+            var d = request.EndDate.Value;
+            var nextDayLocal = new DateTime(d.Year, d.Month, d.Day, 0, 0, 0, DateTimeKind.Unspecified).AddDays(1);
+            endUtc = TimeZoneInfo.ConvertTimeToUtc(nextDayLocal, BrasiliaTimeZone).AddTicks(-1);
+        }
+
+        if (request.IncludeActive && (startUtc.HasValue || endUtc.HasValue))
+        {
+            var s = startUtc ?? DateTime.MinValue;
+            var e = endUtc ?? DateTime.MaxValue;
+
+            query = query.Where(y =>
+                y.Status == YardAppointmentStatus.InYard ||
+                y.Status == YardAppointmentStatus.InDock ||
+                (y.ScheduledDate >= s && y.ScheduledDate <= e) ||
+                (y.ArrivedAt.HasValue && y.ArrivedAt.Value >= s && y.ArrivedAt.Value <= e) ||
+                (y.DepartedAt.HasValue && y.DepartedAt.Value >= s && y.DepartedAt.Value <= e)
+            );
+        }
+        else
+        {
+            if (startUtc.HasValue)
+            {
+                query = query.Where(y => y.ScheduledDate >= startUtc.Value);
+            }
+
+            if (endUtc.HasValue)
+            {
+                query = query.Where(y => y.ScheduledDate <= endUtc.Value);
+            }
         }
 
         if (request.Status.HasValue)
@@ -151,6 +185,17 @@ public class ListYardAppointmentsHandler : IRequestHandler<ListYardAppointmentsQ
 
         return Results.Ok(appointments);
     }
+
+    private static TimeZoneInfo GetBrasiliaTimeZone()
+    {
+        string[] tzIds = ["America/Sao_Paulo", "E. South America Standard Time", "Central Brazilian Standard Time"];
+        foreach (var id in tzIds)
+        {
+            try { return TimeZoneInfo.FindSystemTimeZoneById(id); }
+            catch { }
+        }
+        return TimeZoneInfo.CreateCustomTimeZone("Brasilia", TimeSpan.FromHours(-3), "Brasilia", "Brasilia");
+    }
 }
 
 public static class ListYardAppointmentsEndpoints
@@ -164,8 +209,16 @@ public static class ListYardAppointmentsEndpoints
             YardAppointmentType? type,
             string? search,
             Guid? customerId,
+            bool? includeActive,
             IMediator mediator) =>
-            await mediator.Send(new ListYardAppointmentsQuery(startDate, endDate, status, type, search, customerId)))
+            await mediator.Send(new ListYardAppointmentsQuery(
+                startDate,
+                endDate,
+                status,
+                type,
+                search,
+                customerId,
+                includeActive ?? false)))
             .WithTags("Yard")
             .RequireAuthorization()
             .RequirePermission(Permissions.Yard.View);

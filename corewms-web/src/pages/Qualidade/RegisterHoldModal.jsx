@@ -21,7 +21,7 @@ export default function RegisterHoldModal({
     open,
     onOpenChange,
     hus = [],
-    defaultStatus = '3',
+    defaultStatus = '2',
     onSuccess
 }) {
     const canHoldQuality = useHasPermission('quality:hold');
@@ -31,7 +31,7 @@ export default function RegisterHoldModal({
     const [reasons, setReasons] = useState([]);
     const [qualityLocations, setQualityLocations] = useState([]);
 
-    const [newStatus, setNewStatus] = useState(() => String(defaultStatus || '3'));
+    const [newStatus, setNewStatus] = useState(() => String(defaultStatus || '2'));
     const [reasonId, setReasonId] = useState('');
     const [notes, setNotes] = useState('');
     const [qualityLocationId, setQualityLocationId] = useState('NONE');
@@ -63,14 +63,24 @@ export default function RegisterHoldModal({
         };
     }, [open, canHoldQuality]);
 
+    const resetForm = () => {
+        setNewStatus(String(defaultStatus || '2'));
+        setReasonId('');
+        setNotes('');
+        setQualityLocationId('NONE');
+        setImages([]);
+    };
+
+    const handleClose = () => {
+        if (isSubmitting) return;
+        resetForm();
+        onOpenChange(false);
+    };
+
     const handleOpenChange = (nextOpen) => {
         if (isSubmitting) return;
-        if (nextOpen) {
-            setNewStatus(String(defaultStatus || '3'));
-            setReasonId('');
-            setNotes('');
-            setQualityLocationId('NONE');
-            setImages([]);
+        if (!nextOpen) {
+            resetForm();
         }
         onOpenChange(nextOpen);
     };
@@ -115,8 +125,9 @@ export default function RegisterHoldModal({
             });
 
             toast.success(res?.message || `Ocorrência de qualidade registrada para ${husList.length} HU(s)!`);
-            if (onSuccess) onSuccess();
+            resetForm();
             onOpenChange(false);
+            if (onSuccess) await onSuccess();
         } catch (err) {
             toast.error(err.response?.data?.message || 'Erro ao registrar bloqueio/status de qualidade.');
         } finally {
@@ -133,7 +144,7 @@ export default function RegisterHoldModal({
             <DialogContent className="sm:max-w-lg bg-white max-h-[90vh] overflow-y-auto">
                 <DialogHeader>
                     <DialogTitle className="flex items-center gap-2 text-slate-900">
-                        <AlertTriangle className="text-rose-600" size={20} /> Registrar Bloqueio / Status de Qualidade
+                        <AlertTriangle className="text-rose-600" size={20} /> Registrar Bloqueio / Ocorrência de Qualidade
                     </DialogTitle>
                     <DialogDescription className="text-slate-500 text-xs">
                         Apontamento para <strong className="font-mono text-slate-800">{headerText}</strong>. O saldo ficará indisponível para expedição até a liberação técnica.
@@ -153,7 +164,7 @@ export default function RegisterHoldModal({
 
                 <form onSubmit={handleSubmit} className="space-y-4 py-1">
                     <div className="space-y-1.5">
-                        <Label className="text-xs font-semibold">Novo Status de Qualidade *</Label>
+                        <Label className="text-xs font-semibold">Tipo de Ocorrência / Status *</Label>
                         <Select value={newStatus} onValueChange={setNewStatus} disabled={!canHoldQuality}>
                             <SelectTrigger className="bg-slate-50 text-xs h-9 font-medium">
                                 <SelectValue />
@@ -249,7 +260,7 @@ export default function RegisterHoldModal({
                     </div>
 
                     <DialogFooter className="pt-2 border-t">
-                        <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
+                        <Button type="button" variant="outline" onClick={handleClose} disabled={isSubmitting}>
                             Cancelar
                         </Button>
                         {canHoldQuality && (

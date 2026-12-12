@@ -30,7 +30,7 @@ import TransbordoHuModal from '@/pages/Estoque/Modals/TransbordoHuModal';
 import EditarHuModal from '@/pages/Estoque/Modals/EditarHuModal';
 
 const getErrorMessage = (err, fallback) => {
-    const data = err.response?.data;
+    const data = err?.response?.data;
     if (typeof data === 'string') return data;
     if (data?.message) return data.message;
     if (data?.title) return data.title;
@@ -38,7 +38,27 @@ const getErrorMessage = (err, fallback) => {
         const first = Object.values(data.errors).flat()[0];
         if (first) return String(first);
     }
-    return err.message || fallback;
+    return err?.message || fallback;
+};
+
+const normalizeQualityCode = (value) => {
+    const str = String(value ?? '');
+    if (str === '1' || str === 'Available') return '1';
+    if (str === '2' || str === 'Quarantine') return '2';
+    if (str === '3' || str === 'Damaged') return '3';
+    if (str === '4' || str === 'Virtual_Shortage') return '4';
+    return str;
+};
+
+const normalizeHuStatusCode = (value) => {
+    const str = String(value ?? '');
+    if (str === '2' || str === 'Received') return '2';
+    if (str === '3' || str === 'Stored') return '3';
+    if (str === '4' || str === 'Picking') return '4';
+    if (str === '5' || str === 'Staged') return '5';
+    if (str === '6' || str === 'Shipped') return '6';
+    if (str === '7' || str === 'Consumed') return '7';
+    return str;
 };
 
 function SearchableLocationSelect({ value, onChange, locations, placeholder = 'Pesquisar Posição...' }) {
@@ -68,13 +88,21 @@ function SearchableLocationSelect({ value, onChange, locations, placeholder = 'P
                     <div className="relative">
                         <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
                         <input
-                            type="text" autoFocus placeholder="Digite para filtrar..." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)}
+                            type="text"
+                            autoFocus
+                            placeholder="Digite para filtrar..."
+                            value={searchTerm}
+                            onChange={(e) => setSearchTerm(e.target.value)}
                             className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-md outline-none focus:border-blue-500 font-mono"
                         />
                     </div>
                     <div className="max-h-48 overflow-y-auto space-y-1">
                         {filteredLocations.map(loc => (
-                            <div key={loc.id} onClick={() => { onChange(loc.id); setIsOpen(false); setSearchTerm(''); }} className={`px-2.5 py-1.5 rounded text-xs cursor-pointer flex items-center justify-between font-mono transition-colors ${value === loc.id ? 'bg-blue-50 text-blue-700 font-bold' : 'hover:bg-slate-100 text-slate-700'}`}>
+                            <div
+                                key={loc.id}
+                                onClick={() => { onChange(loc.id); setIsOpen(false); setSearchTerm(''); }}
+                                className={`px-2.5 py-1.5 rounded text-xs cursor-pointer flex items-center justify-between font-mono transition-colors ${value === loc.id ? 'bg-blue-50 text-blue-700 font-bold' : 'hover:bg-slate-100 text-slate-700'}`}
+                            >
                                 <span>{loc.fullPath}</span>
                                 {value === loc.id && <CheckCircle2 size={12} className="text-blue-600" />}
                             </div>
@@ -91,15 +119,15 @@ export default function InboundOrderHusPage() {
     const navigate = useNavigate();
     const queryClient = useQueryClient();
 
-    const canViewInbound = useHasPermission('inbound:view');
-    const canViewInventory = useHasPermission(['inventory:view', 'inbound:view']);
+    const canAccessInboundOrder = useHasPermission(['inbound:view', 'inbound:receive']);
+    const canViewOrderHus = useHasPermission(['inventory:view', 'inbound:view', 'inbound:receive']);
     const canMoveInventory = useHasPermission('inventory:move');
     const canHoldQuality = useHasPermission('quality:hold');
     const canMergeInventory = useHasPermission('inventory:merge');
     const canSplitInventory = useHasPermission('inventory:split');
     const canEditTraceability = useHasPermission('inventory:edittraceability');
     const canManageInbound = useHasPermission('inbound:manage');
-    const canManagePrinting = useHasPermission('printing:manage');
+    const canPrintHus = useHasPermission(['inbound:receive', 'printing:manage', 'inbound:manage', 'inventory:manage']);
 
     const [page, setPage] = useState(1);
     const PAGE_SIZE = 100;
@@ -126,7 +154,7 @@ export default function InboundOrderHusPage() {
     const [locationTypeTab, setLocationTypeTab] = useState('storage');
 
     const { data: order, isLoading: isLoadingOrder } = useGetApiInboundId(orderId, {
-        query: { enabled: Boolean(orderId && canViewInbound) }
+        query: { enabled: Boolean(orderId && canAccessInboundOrder) }
     });
     const { data: storageLocations = [] } = useGetApiTopologyLocationsStorage({
         query: { enabled: canMoveInventory }
@@ -144,7 +172,7 @@ export default function InboundOrderHusPage() {
 
     const { data: apiResponse, isLoading: isLoadingHus, refetch } = useGetApiInventoryHandlingUnits(
         { ReceiptDocumentId: orderId, Page: page, PageSize: PAGE_SIZE },
-        { query: { enabled: Boolean(orderId && canViewInventory) } }
+        { query: { enabled: Boolean(orderId && canViewOrderHus) } }
     );
 
     const orderHus = useMemo(() => {
@@ -156,9 +184,12 @@ export default function InboundOrderHusPage() {
 
     const refreshData = async () => {
         await refetch();
-        await queryClient.invalidateQueries({ queryKey: [`/api/inbound/${orderId}`] });
-        await queryClient.invalidateQueries({ queryKey: ['/api/inbound'] });
-        await queryClient.invalidateQueries({ queryKey: ['/api/inventory'] });
+        await queryClient.invalidateQueries({
+            predicate: (q) => {
+                const key = String(q.queryKey?.[0] || '');
+                return key.startsWith('/api/inbound') || key.startsWith('/api/inventory');
+            }
+        });
     };
 
     const filteredHus = useMemo(() => {
@@ -167,8 +198,8 @@ export default function InboundOrderHusPage() {
                 hu.lpn?.toLowerCase().includes(search.toLowerCase()) ||
                 (hu.productSku || hu.sku)?.toLowerCase().includes(search.toLowerCase()) ||
                 hu.batch?.toLowerCase().includes(search.toLowerCase());
-            const matchesQuality = qualityFilter === 'ALL' || String(hu.qualityStatus) === qualityFilter || hu.qualityStatus === qualityFilter;
-            const matchesStatus = statusFilter === 'ALL' || String(hu.status) === statusFilter;
+            const matchesQuality = qualityFilter === 'ALL' || normalizeQualityCode(hu.qualityStatus) === qualityFilter;
+            const matchesStatus = statusFilter === 'ALL' || normalizeHuStatusCode(hu.status) === statusFilter;
             return matchesSearch && matchesQuality && matchesStatus;
         });
     }, [search, qualityFilter, statusFilter, orderHus]);
@@ -176,8 +207,11 @@ export default function InboundOrderHusPage() {
     const metrics = useMemo(() => {
         const totalHus = totalCount;
         const totalUnitsInStock = orderHus.reduce((acc, h) => acc + (Number(h.currentQuantity) || 0), 0);
-        const quarantineHus = orderHus.filter(h => String(h.qualityStatus) === '2' || String(h.qualityStatus) === 'Quarantine' || String(h.qualityStatus) === '3' || String(h.qualityStatus) === 'Damaged').length;
-        const pendingAllocationHus = orderHus.filter(h => String(h.status) === '2' || String(h.status) === 'Received').length;
+        const quarantineHus = orderHus.filter(h => {
+            const q = normalizeQualityCode(h.qualityStatus);
+            return q === '2' || q === '3' || q === '4';
+        }).length;
+        const pendingAllocationHus = orderHus.filter(h => normalizeHuStatusCode(h.status) === '2').length;
         return { totalHus, totalUnitsInStock, quarantineHus, pendingAllocationHus };
     }, [totalCount, orderHus]);
 
@@ -194,7 +228,7 @@ export default function InboundOrderHusPage() {
         if (!canMoveInventory) return;
         setHusToMove(hus);
         setTargetLocationId('');
-        const hasQualityRestriction = hus.some(h => String(h.qualityStatus) !== '1' && String(h.qualityStatus) !== 'Available');
+        const hasQualityRestriction = hus.some(h => normalizeQualityCode(h.qualityStatus) !== '1');
         setLocationTypeTab(hasQualityRestriction ? 'quality' : 'storage');
         setIsMoveModalOpen(true);
     };
@@ -245,22 +279,23 @@ export default function InboundOrderHusPage() {
     };
 
     const renderQualityBadge = (qualityStatus) => {
-        const statusStr = String(qualityStatus);
-        if (statusStr === '1' || statusStr === 'Available') return <Badge className="bg-emerald-100 text-emerald-800 border-emerald-200">Liberado</Badge>;
-        if (statusStr === '2' || statusStr === 'Quarantine') return <Badge className="bg-amber-100 text-amber-800 border-amber-200 flex items-center gap-1"><ShieldAlert size={12} /> Quarentena</Badge>;
-        if (statusStr === '3' || statusStr === 'Damaged') return <Badge className="bg-rose-100 text-rose-800 border-rose-200 flex items-center gap-1"><AlertTriangle size={12} /> Avariado</Badge>;
+        const code = normalizeQualityCode(qualityStatus);
+        if (code === '1') return <Badge className="bg-emerald-100 text-emerald-800 border-emerald-200">Liberado</Badge>;
+        if (code === '2') return <Badge className="bg-amber-100 text-amber-800 border-amber-200 flex items-center gap-1"><ShieldAlert size={12} /> Quarentena</Badge>;
+        if (code === '3') return <Badge className="bg-rose-100 text-rose-800 border-rose-200 flex items-center gap-1"><AlertTriangle size={12} /> Avariado</Badge>;
         return <Badge className="bg-purple-100 text-purple-800 border-purple-200">Divergência / Falta</Badge>;
     };
 
     const renderHuStatusBadge = (status) => {
-        const statusStr = String(status);
-        switch (statusStr) {
-            case 'Received': case '2': return <Badge variant="outline" className="bg-amber-50 text-amber-900 border-amber-300 font-mono text-[10px] font-bold">Na Doca</Badge>;
-            case 'Stored': case '3': return <Badge variant="outline" className="bg-emerald-50 text-emerald-800 border-emerald-200 font-mono text-[10px]">Armazenado</Badge>;
-            case 'Picking': case '4': case 'Staged': case '5': return <Badge variant="outline" className="bg-blue-50 text-blue-800 border-blue-200 font-mono text-[10px]">Em Expedição</Badge>;
-            case 'Shipped': case '6': return <Badge variant="outline" className="bg-purple-50 text-purple-800 border-purple-200 font-mono text-[10px]">Expedido</Badge>;
-            case 'Consumed': case '7': return <Badge variant="outline" className="bg-slate-100 text-slate-600 border-slate-300 font-mono text-[10px]">Consumido</Badge>;
-            default: return <Badge variant="outline" className="font-mono text-[10px]">{statusStr}</Badge>;
+        const code = normalizeHuStatusCode(status);
+        switch (code) {
+            case '2': return <Badge variant="outline" className="bg-amber-50 text-amber-900 border-amber-300 font-mono text-[10px] font-bold">Na Doca</Badge>;
+            case '3': return <Badge variant="outline" className="bg-emerald-50 text-emerald-800 border-emerald-200 font-mono text-[10px]">Armazenado</Badge>;
+            case '4':
+            case '5': return <Badge variant="outline" className="bg-blue-50 text-blue-800 border-blue-200 font-mono text-[10px]">Em Expedição</Badge>;
+            case '6': return <Badge variant="outline" className="bg-purple-50 text-purple-800 border-purple-200 font-mono text-[10px]">Expedido</Badge>;
+            case '7': return <Badge variant="outline" className="bg-slate-100 text-slate-600 border-slate-300 font-mono text-[10px]">Consumido</Badge>;
+            default: return <Badge variant="outline" className="font-mono text-[10px]">{String(status)}</Badge>;
         }
     };
 
@@ -274,12 +309,12 @@ export default function InboundOrderHusPage() {
 
     const documentNumber = order?.accessKey && order.accessKey.length >= 34 ? parseInt(order.accessKey.substring(25, 34), 10) : 'N/A';
     const firstHuUnit = orderHus[0]?.unit || 'UN';
-    const isSelectedRestricted = husToMove.some(h => String(h.qualityStatus) !== '1' && String(h.qualityStatus) !== 'Available');
+    const isSelectedRestricted = husToMove.some(h => normalizeQualityCode(h.qualityStatus) !== '1');
 
     const hasAnyRowAction =
         canHoldQuality ||
         canMoveInventory ||
-        canManagePrinting ||
+        canPrintHus ||
         canMergeInventory ||
         canSplitInventory ||
         canEditTraceability ||
@@ -290,7 +325,9 @@ export default function InboundOrderHusPage() {
         canMoveInventory ||
         canEditTraceability ||
         canManageInbound ||
-        canManagePrinting;
+        canPrintHus;
+
+    const tableColSpan = 8 + (hasAnyBatchAction ? 1 : 0) + (hasAnyRowAction ? 1 : 0);
 
     return (
         <div className="flex flex-col h-full space-y-6">
@@ -341,7 +378,7 @@ export default function InboundOrderHusPage() {
                                 <Undo2 className="w-4 h-4 mr-1.5 text-rose-600" /> Estornar ({selectedHus.length})
                             </Button>
                         )}
-                        {canManagePrinting && (
+                        {canPrintHus && (
                             <Button onClick={() => setIsPrintModalOpen(true)} disabled={selectedHus.length === 0} className="bg-slate-900 hover:bg-slate-800 text-white shadow-xs text-xs font-semibold">
                                 <Printer className="w-4 h-4 mr-1.5" /> Reimprimir ({selectedHus.length})
                             </Button>
@@ -443,15 +480,16 @@ export default function InboundOrderHusPage() {
                         </TableHeader>
                         <TableBody>
                             {isLoadingHus ? (
-                                <TableRow><TableCell colSpan={10} className="h-32 text-center"><Loader2 className="h-6 w-6 animate-spin text-blue-600 mx-auto" /></TableCell></TableRow>
+                                <TableRow><TableCell colSpan={tableColSpan} className="h-32 text-center"><Loader2 className="h-6 w-6 animate-spin text-blue-600 mx-auto" /></TableCell></TableRow>
                             ) : filteredHus.length === 0 ? (
-                                <TableRow><TableCell colSpan={10} className="h-32 text-center text-slate-500">Nenhuma HU encontrada para esta NF-e.</TableCell></TableRow>
+                                <TableRow><TableCell colSpan={tableColSpan} className="h-32 text-center text-slate-500">Nenhuma HU encontrada para esta NF-e.</TableCell></TableRow>
                             ) : (
                                 filteredHus.map((hu) => {
                                     const isSelected = selectedHus.some(h => h.id === hu.id);
-                                    const isPendingAllocation = String(hu.status) === 'Received' || String(hu.status) === '2';
-                                    const isQualityRestricted = String(hu.qualityStatus) !== 'Available' && String(hu.qualityStatus) !== '1';
-                                    const isConsumedOrShipped = String(hu.status) === 'Consumed' || String(hu.status) === 'Shipped';
+                                    const statusCode = normalizeHuStatusCode(hu.status);
+                                    const isPendingAllocation = statusCode === '2';
+                                    const isQualityRestricted = normalizeQualityCode(hu.qualityStatus) !== '1';
+                                    const isConsumedOrShipped = statusCode === '6' || statusCode === '7';
                                     const hasSerial = Boolean(hu.serialNumber);
 
                                     return (
@@ -474,7 +512,7 @@ export default function InboundOrderHusPage() {
                                             </TableCell>
                                             <TableCell className="font-mono text-xs text-slate-700">{hu.batch || 'N/A'}</TableCell>
                                             <TableCell className="font-mono text-xs text-slate-600">
-                                                {hu.expirationDate ? new Date(hu.expirationDate).toLocaleDateString('pt-BR') : 'N/A'}
+                                                {hu.expirationDate ? new Date(hu.expirationDate).toLocaleDateString('pt-BR', { timeZone: 'UTC' }) : 'N/A'}
                                             </TableCell>
                                             <TableCell>
                                                 <Badge variant="outline" className="bg-slate-50 font-mono text-[10px] border-slate-300">
@@ -504,7 +542,7 @@ export default function InboundOrderHusPage() {
                                                                         <MapPin size={14} className="text-blue-500" /> {isPendingAllocation ? 'Alocar no Estoque' : 'Mover Posição'}
                                                                     </button>
                                                                 )}
-                                                                {canManagePrinting && (
+                                                                {canPrintHus && (
                                                                     <button onClick={() => { setSelectedHus([hu]); setIsPrintModalOpen(true); setOpenPopoverId(null); }} className="w-full text-left flex items-center gap-2 px-2.5 py-2 hover:bg-slate-100 hover:text-slate-900 rounded-md transition-colors">
                                                                         <Printer size={14} /> Reimprimir Etiqueta
                                                                     </button>
@@ -653,7 +691,7 @@ export default function InboundOrderHusPage() {
             )}
 
             {/* MODAL DE IMPRESSÃO */}
-            {canManagePrinting && isPrintModalOpen && (
+            {canPrintHus && isPrintModalOpen && (
                 <PrintHuModal
                     open={isPrintModalOpen}
                     onOpenChange={setIsPrintModalOpen}

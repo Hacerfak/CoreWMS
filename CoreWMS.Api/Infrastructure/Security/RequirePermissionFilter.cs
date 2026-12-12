@@ -7,11 +7,11 @@ namespace CoreWMS.Api.Infrastructure.Security;
 
 public class RequirePermissionFilter : IEndpointFilter
 {
-    private readonly string _permission;
+    private readonly string[] _permissions;
 
-    public RequirePermissionFilter(string permission)
+    public RequirePermissionFilter(params string[] permissions)
     {
-        _permission = permission;
+        _permissions = permissions ?? Array.Empty<string>();
     }
 
     public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
@@ -28,8 +28,7 @@ public class RequirePermissionFilter : IEndpointFilter
 
         // 2. Se for Master, ignora checagem e concede acesso total
         var isMaster = user.FindFirst("isMaster")?.Value;
-        if (string.Equals(isMaster, "True", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(isMaster, "true", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(isMaster, "True", StringComparison.OrdinalIgnoreCase))
         {
             return await next(context);
         }
@@ -49,7 +48,6 @@ public class RequirePermissionFilter : IEndpointFilter
         {
             var db = httpContext.RequestServices.GetRequiredService<ApplicationDbContext>();
 
-            // Confirma vinculo ativo do usuário com a empresa
             var hasCompanyAccess = await db.UserCompanyRoles
                 .AnyAsync(ucr => ucr.UserId == userId && ucr.CompanyId == companyId);
 
@@ -73,12 +71,13 @@ public class RequirePermissionFilter : IEndpointFilter
             cache.Set(cacheKey, userPermissions, cacheOptions);
         }
 
-        if (!userPermissions.Contains(_permission))
+        if (_permissions.Length > 0 && !_permissions.Any(userPermissions.Contains))
         {
+            var requiredLabel = string.Join(" ou ", _permissions);
             return Results.Problem(
                 statusCode: StatusCodes.Status403Forbidden,
                 title: "Acesso Negado",
-                detail: $"Seu perfil não possui a permissão '{_permission}' nesta empresa.");
+                detail: $"Seu perfil não possui permissão ({requiredLabel}) nesta empresa.");
         }
 
         return await next(context);
@@ -87,8 +86,8 @@ public class RequirePermissionFilter : IEndpointFilter
 
 public static class PermissionFilterExtensions
 {
-    public static RouteHandlerBuilder RequirePermission(this RouteHandlerBuilder builder, string permission)
+    public static RouteHandlerBuilder RequirePermission(this RouteHandlerBuilder builder, params string[] permissions)
     {
-        return builder.AddEndpointFilter(new RequirePermissionFilter(permission));
+        return builder.AddEndpointFilter(new RequirePermissionFilter(permissions));
     }
 }

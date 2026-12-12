@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
@@ -7,7 +7,6 @@ import {
     usePostApiInboundReceiveOrderItemIdRelease
 } from '@/api/generated/inbound/inbound';
 import { useGetApiTopologyLocationsDocks } from '@/api/generated/topology/topology';
-import { useGetApiCustomers } from '@/api/generated/customers/customers';
 import { useHasPermission } from '@/hooks/useHasPermission';
 
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -32,15 +31,15 @@ export default function InboundOperacaoPage() {
     const navigate = useNavigate();
     const queryClient = useQueryClient();
 
-    const canViewInbound = useHasPermission('inbound:view');
+    const canAccessInboundOperation = useHasPermission(['inbound:view', 'inbound:receive']);
     const canManifestInbound = useHasPermission('inbound:manifest');
     const canReviewInbound = useHasPermission('inbound:review');
     const canReceiveInbound = useHasPermission('inbound:receive');
-    const canViewCustomers = useHasPermission('customers:view');
 
     const canViewYard = useHasPermission('yard:view');
     const canOperateYard = useHasPermission('yard:operate');
     const canCreateYardAppointment = useHasPermission(['yard:schedule', 'yard:manage']);
+    const canInspectYardByOrder = canViewYard;
 
     const [selectedDocks, setSelectedDocks] = useState({});
 
@@ -56,25 +55,18 @@ export default function InboundOperacaoPage() {
 
     // 1. Detalhes da Ordem
     const { data: order, isLoading } = useGetApiInboundId(orderId, {
-        query: { enabled: Boolean(orderId && canViewInbound) }
+        query: { enabled: Boolean(orderId && canAccessInboundOperation) }
     });
 
-    // 2. Busca Cadastro do Cliente
-    const { data: customersResponse } = useGetApiCustomers(
-        { PageSize: 500 },
-        { query: { enabled: Boolean(order?.customerId && canViewCustomers) } }
-    );
-    const customersList = customersResponse?.items || (Array.isArray(customersResponse) ? customersResponse : []);
-    const customerDetail = customersList.find(c => c.id === order?.customerId);
-    const isBlindInbound = Boolean(customerDetail?.requiresBlindInbound);
+    const isBlindInbound = Boolean(order?.requiresBlindInbound);
 
-    // 3. Lista de Docas da Topologia
+    // 2. Lista de Docas da Topologia
     const { data: dockLocations = [], isLoading: isLoadingDocks } = useGetApiTopologyLocationsDocks({
         query: { enabled: canReceiveInbound }
     });
 
-    const reloadYardAppointment = async () => {
-        if (!orderId || !canViewInbound || !canViewYard) return;
+    const reloadYardAppointment = useCallback(async () => {
+        if (!orderId || !canAccessInboundOperation || !canInspectYardByOrder) return;
         try {
             const res = await customInstance({
                 url: `/api/yard/appointments/by-order/${orderId}`,
@@ -85,10 +77,10 @@ export default function InboundOperacaoPage() {
         } catch {
             setYardAppointment(null);
         }
-    };
+    }, [orderId, canAccessInboundOperation, canInspectYardByOrder]);
 
     useEffect(() => {
-        if (!orderId || !canViewInbound || !canViewYard || order?.yardAppointmentId === null) return;
+        if (!orderId || !canAccessInboundOperation || !canInspectYardByOrder || order?.yardAppointmentId === null) return;
 
         let isMounted = true;
         customInstance({
@@ -107,15 +99,22 @@ export default function InboundOperacaoPage() {
         return () => {
             isMounted = false;
         };
-    }, [orderId, canViewInbound, canViewYard, order?.yardAppointmentId]);
+    }, [orderId, canAccessInboundOperation, canInspectYardByOrder, order?.yardAppointmentId]);
+
+    const invalidateOrderCaches = () => {
+        queryClient.invalidateQueries({
+            predicate: (query) => {
+                const key = String(query.queryKey?.[0] || '');
+                return key.startsWith('/api/inbound') || key.startsWith('/api/yard');
+            }
+        });
+    };
 
     const { mutate: startReceiving, isPending: isStarting } = usePostApiInboundReceiveStart({
         mutation: {
             onSuccess: (_, variables) => {
                 toast.success('Doca atribuída e recebimento do item iniciado!');
-                queryClient.invalidateQueries({ queryKey: [`/api/inbound/${orderId}`] });
-                queryClient.invalidateQueries({ queryKey: ['/api/yard'] });
-                queryClient.invalidateQueries({ queryKey: ['/api/inbound'] });
+                invalidateOrderCaches();
                 reloadYardAppointment();
                 navigate(`/inbound/operacao/${orderId}/item/${variables.data.orderItemId}`);
             },
@@ -127,8 +126,7 @@ export default function InboundOperacaoPage() {
         mutation: {
             onSuccess: () => {
                 toast.success('Recebimento pausado e liberado para outros operadores.');
-                queryClient.invalidateQueries({ queryKey: [`/api/inbound/${orderId}`] });
-                queryClient.invalidateQueries({ queryKey: ['/api/inbound'] });
+                invalidateOrderCaches();
             },
             onError: (err) => toast.error(err.response?.data?.message || 'Erro ao liberar item.')
         }
@@ -143,7 +141,7 @@ export default function InboundOperacaoPage() {
                 method: 'POST'
             });
             toast.success('Agendamento desvinculado com sucesso!');
-            await queryClient.invalidateQueries({ queryKey: [`/api/inbound/${orderId}`] });
+            invalidateOrderCaches();
             reloadYardAppointment();
         } catch (err) {
             toast.error(err.response?.data?.message || 'Erro ao desvincular agendamento.');
@@ -167,10 +165,7 @@ export default function InboundOperacaoPage() {
             });
 
             toast.success(res?.message || 'Manifestação transmitida para a SEFAZ com sucesso!');
-
-            await queryClient.invalidateQueries({
-                predicate: (query) => Array.isArray(query.queryKey) && String(query.queryKey[0]).startsWith('/api/inbound')
-            });
+            invalidateOrderCaches();
 
             setIsNotRealizedModalOpen(false);
             setJustification('');
@@ -289,7 +284,7 @@ export default function InboundOperacaoPage() {
                         </div>
                     </div>
 
-                    {canViewInbound && (
+                    {canAccessInboundOperation && (
                         <Button
                             onClick={() => navigate(`/inbound/operacao/${orderId}/hus`)}
                             variant="outline"
@@ -723,7 +718,7 @@ export default function InboundOperacaoPage() {
                     preSelectedCarrier={order?.issuerName || order?.customerName}
                     onSuccess={async () => {
                         setIsNewAppointmentOpen(false);
-                        await queryClient.invalidateQueries({ queryKey: [`/api/inbound/${orderId}`] });
+                        invalidateOrderCaches();
                         reloadYardAppointment();
                     }}
                 />
@@ -738,7 +733,7 @@ export default function InboundOperacaoPage() {
                     orderNumber={documentNumber}
                     orderType={1}
                     onSuccess={async () => {
-                        await queryClient.invalidateQueries({ queryKey: [`/api/inbound/${orderId}`] });
+                        invalidateOrderCaches();
                         reloadYardAppointment();
                     }}
                 />

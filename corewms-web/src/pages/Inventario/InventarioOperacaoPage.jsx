@@ -17,7 +17,7 @@ export default function InventarioOperacaoPage() {
     const navigate = useNavigate();
 
     const canCountCycleCount = useHasPermission(['cyclecount:count', 'cyclecount:manage']);
-    const canStartSpontaneous = useHasPermission(['cyclecount:spontaneous', 'cyclecount:manage']);
+    const canStartSpontaneous = useHasPermission(['cyclecount:count', 'cyclecount:manage']);
 
     const [activeLocations, setActiveLocations] = useState([]);
     const [isLoading, setIsLoading] = useState(canCountCycleCount);

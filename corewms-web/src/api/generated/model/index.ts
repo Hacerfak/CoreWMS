@@ -80,6 +80,7 @@ export * from './getApiOutboundOrdersParams';
 export * from './getApiProductsParams';
 export * from './getApiQualityEventsParams';
 export * from './getApiQualityReasonsParams';
+export * from './getApiQualityStockParams';
 export * from './getApiTopologyLocationsZoneIdParams';
 export * from './getApiTopologyOccupancyParams';
 export * from './getApiTopologyWarehousesParams';

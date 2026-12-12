@@ -40,7 +40,6 @@ public static class ListBillingServicesEndpoints
     {
         app.MapGet("/api/billing/services", async (IMediator mediator) => await mediator.Send(new ListBillingServicesQuery()))
            .WithTags("Billing")
-           .RequireAuthorization()
-           .RequirePermission(Permissions.Billing.Manage);
+           .RequireAuthorization();
     }
 }

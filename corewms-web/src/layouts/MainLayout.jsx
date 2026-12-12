@@ -61,7 +61,7 @@ export default function MainLayout() {
             scope: 'Operação',
             items: [
                 { icon: CalendarClock, label: 'Portaria & Pátio', path: '/portaria', permission: 'yard:view' },
-                { icon: ArrowDownToLine, label: 'Recebimento', path: '/inbound', permission: 'inbound:view' },
+                { icon: ArrowDownToLine, label: 'Recebimento', path: '/inbound', permission: ['inbound:view', 'inbound:receive'] },
                 { icon: Barcode, label: 'Inventário', path: '/inventario/operacao', permission: 'cyclecount:count' },
                 { icon: Truck, label: 'Expedição', path: '/outbound', permission: 'outbound:view' },
             ]

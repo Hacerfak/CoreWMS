@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { customInstance } from '@/api/orval-mutator';
 import { useHasPermission } from '@/hooks/useHasPermission';
 import {
@@ -14,7 +15,7 @@ import { Badge } from '@/components/ui/badge';
 import {
     ShieldAlert, ShieldCheck, MapPin, Calendar, Layers,
     Image as ImageIcon, ZoomIn, ExternalLink, Loader2,
-    CheckCircle2, Clock, FileText
+    CheckCircle2, Clock, FileText, User
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -80,44 +81,27 @@ export default function QualityEventDetailsModal({
     const canReleaseQuality = useHasPermission('quality:release');
 
     const targetHuId = handlingUnitId || initialEvent?.handlingUnitId || initialHu?.id;
-
-    const [events, setEvents] = useState([]);
-    const [isLoading, setIsLoading] = useState(Boolean(open && targetHuId && canViewQuality));
     const [lightboxImage, setLightboxImage] = useState(null);
 
-    useEffect(() => {
-        if (!open || !targetHuId || !canViewQuality) return;
-
-        let isMounted = true;
-
-        customInstance({
-            url: `/api/quality/handling-units/${targetHuId}/events`,
-            method: 'GET'
-        })
-            .then((res) => {
-                if (!isMounted) return;
-                const list = Array.isArray(res) ? res : [];
-                setEvents(list);
-            })
-            .catch(() => {
-                if (!isMounted) return;
+    const { data: events = [], isLoading, isFetching } = useQuery({
+        queryKey: ['qualityHuEvents', targetHuId],
+        queryFn: async () => {
+            try {
+                const res = await customInstance({
+                    url: `/api/quality/handling-units/${targetHuId}/events`,
+                    method: 'GET'
+                });
+                return Array.isArray(res) ? res : [];
+            } catch {
                 toast.error('Erro ao carregar histórico de qualidade da HU.');
-                setEvents(initialEvent ? [initialEvent] : []);
-            })
-            .finally(() => {
-                if (isMounted) setIsLoading(false);
-            });
-
-        return () => {
-            isMounted = false;
-        };
-    }, [open, targetHuId, initialEvent, canViewQuality]);
+                return initialEvent?.id ? [initialEvent] : [];
+            }
+        },
+        enabled: Boolean(open && targetHuId && canViewQuality)
+    });
 
     const handleOpenChange = (nextOpen) => {
-        if (nextOpen && targetHuId && canViewQuality) {
-            setIsLoading(true);
-            setLightboxImage(null);
-        } else if (!nextOpen) {
+        if (!nextOpen) {
             setLightboxImage(null);
         }
         onOpenChange(nextOpen);
@@ -166,7 +150,7 @@ export default function QualityEventDetailsModal({
                             {renderQualityStatusBadge(qualityStatus)}
                         </div>
                         <DialogDescription className="text-xs text-slate-500">
-                            Histórico completo de ocorrências, laudos técnicos e evidências fotográficas vinculadas à Unidade de Manuseio.
+                            Histórico completo de ocorrências, responsáveis, laudos técnicos e evidências fotográficas vinculadas à Unidade de Manuseio.
                         </DialogDescription>
                     </DialogHeader>
 
@@ -205,7 +189,7 @@ export default function QualityEventDetailsModal({
 
                     {/* LINHA DO TEMPO DOS EVENTOS */}
                     <div className="flex-1 overflow-y-auto pr-1 space-y-4 py-1">
-                        {isLoading ? (
+                        {(isLoading || (isFetching && events.length === 0)) ? (
                             <div className="h-44 flex flex-col items-center justify-center space-y-2 text-xs text-slate-500">
                                 <Loader2 className="h-6 w-6 animate-spin text-amber-600" />
                                 <span>Carregando prontuário e evidências...</span>
@@ -246,10 +230,16 @@ export default function QualityEventDetailsModal({
                                                 )}
                                             </div>
 
-                                            <span className="text-[11px] font-mono text-slate-500 flex items-center gap-1">
-                                                <Clock size={12} className="text-slate-400" />
-                                                Registrado em: <strong>{formatDateTimePtBr(ev.createdAt)}</strong>
-                                            </span>
+                                            <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono text-slate-500">
+                                                <span className="flex items-center gap-1 font-sans">
+                                                    <User size={12} className="text-rose-600" />
+                                                    Bloqueado por: <strong className="text-slate-800">{ev.heldByUserName || 'Não registrado'}</strong>
+                                                </span>
+                                                <span className="flex items-center gap-1">
+                                                    <Clock size={12} className="text-slate-400" />
+                                                    <strong>{formatDateTimePtBr(ev.createdAt)}</strong>
+                                                </span>
+                                            </div>
                                         </div>
 
                                         {/* DADOS DO APONTAMENTO / BLOQUEIO */}
@@ -269,15 +259,19 @@ export default function QualityEventDetailsModal({
 
                                             <div className="p-3 rounded-lg bg-white border border-slate-200/80 space-y-1.5">
                                                 <span className="text-[10px] font-bold uppercase text-slate-400 block">
-                                                    Rastreabilidade de Posição
+                                                    Rastreabilidade & Auditoria
                                                 </span>
                                                 <div className="text-[11px] font-mono space-y-1">
                                                     <div className="flex items-center justify-between">
-                                                        <span className="text-slate-500">Posição Original:</span>
+                                                        <span className="text-slate-500 font-sans">Responsável Retenção:</span>
+                                                        <strong className="text-slate-800 font-sans">{ev.heldByUserName || 'Não registrado'}</strong>
+                                                    </div>
+                                                    <div className="flex items-center justify-between">
+                                                        <span className="text-slate-500 font-sans">Posição Original:</span>
                                                         <strong className="text-slate-800">{ev.originalLocationPath || 'Não registrada'}</strong>
                                                     </div>
                                                     <div className="flex items-center justify-between">
-                                                        <span className="text-slate-500">Posição Atual:</span>
+                                                        <span className="text-slate-500 font-sans">Posição Atual:</span>
                                                         <strong className="text-blue-700">{ev.currentLocationPath || 'DOCA'}</strong>
                                                     </div>
                                                 </div>
@@ -286,18 +280,24 @@ export default function QualityEventDetailsModal({
 
                                         {/* PARECER DE LIBERAÇÃO (SE RESOLVIDO) */}
                                         {ev.isResolved && (
-                                            <div className="p-3 rounded-lg bg-emerald-50/60 border border-emerald-200 space-y-1 text-xs">
+                                            <div className="p-3 rounded-lg bg-emerald-50/60 border border-emerald-200 space-y-1.5 text-xs">
                                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                                     <span className="text-[10px] font-bold uppercase text-emerald-800 flex items-center gap-1">
                                                         <ShieldCheck size={13} className="text-emerald-600" />
                                                         Parecer Técnico de Liberação
                                                     </span>
-                                                    {ev.resolvedAt && (
-                                                        <span className="text-[10px] font-mono text-emerald-700 flex items-center gap-1">
-                                                            <Calendar size={11} />
-                                                            Liberado em: <strong>{formatDateTimePtBr(ev.resolvedAt)}</strong>
+                                                    <div className="flex flex-wrap items-center gap-3 text-[10px] text-emerald-800">
+                                                        <span className="flex items-center gap-1">
+                                                            <User size={11} className="text-emerald-600" />
+                                                            Liberado por: <strong>{ev.releasedByUserName || 'Não registrado'}</strong>
                                                         </span>
-                                                    )}
+                                                        {ev.resolvedAt && (
+                                                            <span className="font-mono flex items-center gap-1">
+                                                                <Calendar size={11} />
+                                                                <strong>{formatDateTimePtBr(ev.resolvedAt)}</strong>
+                                                            </span>
+                                                        )}
+                                                    </div>
                                                 </div>
                                                 {ev.releaseReasonCode && (
                                                     <p className="font-semibold text-emerald-950">

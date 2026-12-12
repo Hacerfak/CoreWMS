@@ -215,6 +215,11 @@ public static class ListHandlingUnitsEndpoints
             await mediator.Send(query))
            .WithTags("Inventory")
            .RequireAuthorization()
-           .RequirePermission(Permissions.Inventory.View);
+           .RequirePermission(
+               Permissions.Inventory.View,
+               Permissions.Inbound.View,
+               Permissions.Inbound.Receive,
+               Permissions.Quality.View,
+               Permissions.Quality.Hold);
     }
 }

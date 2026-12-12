@@ -55,12 +55,22 @@ export default function ReleaseQualityModal({
         };
     }, [open, canReleaseQuality]);
 
+    const resetForm = () => {
+        setReasonId('');
+        setNotes('');
+        setReturnToOriginalLocation(true);
+    };
+
+    const handleClose = () => {
+        if (isSubmitting) return;
+        resetForm();
+        onOpenChange(false);
+    };
+
     const handleOpenChange = (nextOpen) => {
         if (isSubmitting) return;
-        if (nextOpen) {
-            setReasonId('');
-            setNotes('');
-            setReturnToOriginalLocation(true);
+        if (!nextOpen) {
+            resetForm();
         }
         onOpenChange(nextOpen);
     };
@@ -108,8 +118,9 @@ export default function ReleaseQualityModal({
             });
 
             toast.success(res?.message || `${totalItems} unidade(s) liberada(s) com sucesso!`);
-            onSuccess?.();
+            resetForm();
             onOpenChange(false);
+            if (onSuccess) await onSuccess();
         } catch (err) {
             toast.error(err.response?.data?.message || 'Erro ao efetuar liberação técnica.');
         } finally {
@@ -201,7 +212,7 @@ export default function ReleaseQualityModal({
                         <Button
                             type="button"
                             variant="outline"
-                            onClick={() => onOpenChange(false)}
+                            onClick={handleClose}
                             disabled={isSubmitting}
                         >
                             Cancelar
